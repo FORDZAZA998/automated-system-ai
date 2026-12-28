@@ -1,0 +1,2027 @@
+<!DOCTYPE html>
+<html lang="th" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Video Automation Pipeline & 2D Cutout Story Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>[x-cloak] { display: none !important; }</style>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: { 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca' }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased" x-data="videoApp()" x-init="initApp()">
+
+  <!-- Top Bar -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <i class="fa-solid fa-clapperboard text-lg text-white"></i>
+        </div>
+        <div>
+          <h1 class="text-base font-bold text-white">AI Video Pipeline & 2D Cutout Studio</h1>
+          <p class="text-xs text-slate-400">ตัวละคร 2D ขยับได้ + สร้างฉากจาก Prompt ไม่จำกัด | รองรับ 16:9 และ 9:16</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2.5">
+        <span :class="config.has_api_key ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border-rose-500/30'" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border">
+          <span :class="config.has_api_key ? 'bg-emerald-500' : 'bg-rose-500'" class="w-1.5 h-1.5 rounded-full"></span>
+          <span x-text="config.has_api_key ? 'API Ready' : 'ยังไม่ใส่ API Key'"></span>
+        </span>
+        <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-violet-500/10 text-violet-300 border border-violet-500/20">
+          <i class="fa-solid fa-layer-group text-[10px]"></i>
+          <span x-text="getEngineLabel(config.motion_engine)"></span>
+          <span class="text-slate-400">|</span>
+          <span x-text="config.aspect_ratio || '16:9'"></span>
+        </span>
+        <button @click="openSettingsModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 border border-slate-700 transition">
+          <i class="fa-solid fa-gear text-indigo-400"></i>
+          ตั้งค่า
+        </button>
+        <button @click="openNewJobModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-4 py-2 rounded-xl text-sm flex items-center gap-2 shadow-lg shadow-indigo-600/25 transition">
+          <i class="fa-solid fa-plus text-xs"></i>
+          สร้างวิดีโอใหม่
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-6">
+    <!-- Navigation Tabs -->
+    <div class="flex items-center justify-between border-b border-slate-800 mb-8">
+      <nav class="flex items-center gap-6 overflow-x-auto">
+        <button @click="activeTab = 'pipeline'" :class="activeTab === 'pipeline' ? 'border-b-2 border-indigo-500 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'" class="pb-3 text-sm flex items-center gap-2 whitespace-nowrap transition">
+          <i class="fa-solid fa-film"></i>
+          คลังวิดีโอ & ตรวจงาน (Pipeline QC)
+        </button>
+        <button @click="activeTab = 'studio'; fetchCutoutLibrary()" :class="activeTab === 'studio' ? 'border-b-2 border-indigo-500 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'" class="pb-3 text-sm flex items-center gap-2 whitespace-nowrap transition">
+          <i class="fa-solid fa-masks-theater text-indigo-400"></i>
+          คลังตัวละคร & ฉาก 2D (Cutout Studio)
+          <span class="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full font-mono" x-text="cutoutCharacters.length + ' ตัว / ' + cutoutScenes.length + ' ฉาก'"></span>
+        </button>
+        <button @click="activeTab = 'distribution'; fetchDistributionData()" :class="activeTab === 'distribution' ? 'border-b-2 border-indigo-500 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'" class="pb-3 text-sm flex items-center gap-2 whitespace-nowrap transition">
+          <i class="fa-solid fa-share-nodes text-pink-400"></i>
+          กระจายคลิป & บัญชี (Distribution)
+        </button>
+      </nav>
+    </div>
+
+    <!-- TAB 1: PIPELINE & QC -->
+    <div x-show="activeTab === 'pipeline'">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+        <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <p class="text-xs font-medium text-slate-400">งานทั้งหมด</p>
+            <p class="text-2xl font-bold mt-1 text-white" x-text="jobs.length">0</p>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-slate-300"><i class="fa-solid fa-film"></i></div>
+        </div>
+        <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <p class="text-xs font-medium text-amber-400">รอตรวจสอบ (Pending QC)</p>
+            <p class="text-2xl font-bold mt-1 text-amber-300" x-text="jobs.filter(j => j.status === 'pending').length">0</p>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-400"><i class="fa-solid fa-user-check"></i></div>
+        </div>
+        <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <p class="text-xs font-medium text-emerald-400">อนุมัติแล้ว (Ready)</p>
+            <p class="text-2xl font-bold mt-1 text-emerald-300" x-text="jobs.filter(j => j.status === 'approved').length">0</p>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400"><i class="fa-solid fa-circle-check"></i></div>
+        </div>
+        <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <p class="text-xs font-medium text-blue-400">กำลังประมวลผล</p>
+            <p class="text-2xl font-bold mt-1 text-blue-300" x-text="jobs.filter(j => j.status === 'processing' || j.status === 'queued').length">0</p>
+          </div>
+          <div class="w-10 h-10 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-400"><i class="fa-solid fa-arrows-rotate"></i></div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <!-- Job List -->
+        <div class="lg:col-span-4 bg-slate-900/60 border border-slate-800/80 rounded-2xl p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 class="text-base font-semibold text-white flex items-center gap-2">
+              <i class="fa-solid fa-list-check text-indigo-400"></i>
+              รายการวิดีโอ
+            </h2>
+            <div class="flex items-center gap-2">
+              <button x-show="failedOrRejectedCount() > 0" @click="cleanupFailedJobs()" class="px-2.5 py-1 rounded-lg bg-red-600/20 hover:bg-red-600/40 text-red-300 border border-red-500/30 text-[11px] font-medium flex items-center gap-1 transition" title="ลบคลิปที่สถานะ failed และ rejected ทั้งหมด">
+                <i class="fa-solid fa-broom"></i>
+                <span>ลบไม่ผ่าน (<span x-text="failedOrRejectedCount()"></span>)</span>
+              </button>
+              <button @click="fetchJobs()" class="text-xs text-slate-400 hover:text-white flex items-center gap-1 transition">
+                <i class="fa-solid fa-rotate-right" :class="{'animate-spin': isRefreshing}"></i>
+                รีเฟรช
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-3 overflow-y-auto max-h-[700px] pr-1">
+            <template x-if="jobs.length === 0">
+              <div class="text-center py-12 text-slate-500 text-sm">ยังไม่มีงานในระบบ กดปุ่ม "สร้างวิดีโอใหม่" เพื่อเริ่มต้น</div>
+            </template>
+
+            <template x-for="job in jobs" :key="job.id">
+              <div @click="selectJob(job)" class="p-4 rounded-xl border transition cursor-pointer" :class="selectedJob?.id === job.id ? 'bg-indigo-950/40 border-indigo-500/60 shadow-lg' : 'bg-slate-800/40 border-slate-800 hover:border-slate-700'">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h3 class="text-sm font-semibold text-white truncate" x-text="job.product_name"></h3>
+                    <p class="text-[11px] text-slate-400 font-mono mt-0.5" x-text="job.id"></p>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase" :class="{
+                      'bg-amber-500/10 text-amber-400 border border-amber-500/20': job.status === 'pending',
+                      'bg-blue-500/10 text-blue-400 border border-blue-500/20': job.status === 'processing' || job.status === 'queued',
+                      'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20': job.status === 'approved',
+                      'bg-red-500/10 text-red-400 border border-red-500/20': job.status === 'rejected' || job.status === 'failed'
+                    }" x-text="job.status"></span>
+                    <button x-show="job.status !== 'processing'" @click.stop="deleteJob(job.id, job.status)" class="w-6 h-6 rounded-lg bg-slate-900/70 hover:bg-red-600/30 text-slate-400 hover:text-red-300 flex items-center justify-center transition" title="ลบคลิปนี้ออกจากรายการและเครื่อง">
+                      <i class="fa-solid fa-trash text-[10px]"></i>
+                    </button>
+                  </div>
+                </div>
+                <div class="mt-2.5 flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-slate-800/60">
+                  <span class="truncate" x-text="getCutoutCharacterName(job.character_id)"></span>
+                  <span class="font-mono text-indigo-300" x-text="(job.script_data?.product?.aspect_ratio || '9:16')"></span>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- QC Screen & Scene Inspector -->
+        <div class="lg:col-span-8 bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6">
+          <template x-if="!selectedJob">
+            <div class="text-center py-32 text-slate-500">
+              <i class="fa-solid fa-photo-film text-4xl mb-3 text-slate-600 block"></i>
+              เลือกรายการวิดีโอด้านซ้ายเพื่อตรวจสอบและแก้ไขฉาก
+            </div>
+          </template>
+
+          <template x-if="selectedJob">
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800 mb-6">
+                <div>
+                  <span class="text-xs font-semibold text-indigo-400 uppercase tracking-wider">QC Inspector</span>
+                  <h2 class="text-lg font-bold text-white" x-text="selectedJob.product_name"></h2>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button @click="approveJob(selectedJob.id)" :disabled="selectedJob.status === 'approved' || selectedJob.status === 'processing' || selectedJob.status === 'failed' || selectedJob.status === 'rejected'" class="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-check"></i>
+                    อนุมัติคลิป (ไป 02_ready)
+                  </button>
+                  <button x-show="selectedJob.status === 'pending'" @click="rejectJob(selectedJob.id)" class="bg-amber-600/20 hover:bg-amber-600/40 text-amber-300 font-medium px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 border border-amber-500/25 transition">
+                    <i class="fa-solid fa-ban"></i>
+                    ไม่ผ่าน (ปฏิเสธ)
+                  </button>
+                  <button @click="deleteJob(selectedJob.id, selectedJob.status)" :disabled="selectedJob.status === 'processing'" class="bg-red-600/20 hover:bg-red-600/40 disabled:opacity-40 text-red-300 font-medium px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 border border-red-500/25 transition">
+                    <i class="fa-solid fa-trash"></i>
+                    ลบคลิปทิ้ง
+                  </button>
+                </div>
+              </div>
+
+              <!-- Error Alert if Job Failed -->
+              <div x-show="selectedJob.status === 'failed' || selectedJob.error_message" class="mb-5 p-3.5 rounded-xl bg-red-950/50 border border-red-500/40 text-xs text-red-200 flex items-start justify-between gap-3">
+                <div>
+                  <div class="font-bold text-red-300 mb-0.5">คลิปนี้ประมวลผลไม่สำเร็จ (Failed)</div>
+                  <p class="font-mono text-[11px] break-all" x-text="selectedJob.error_message || 'เกิดข้อผิดพลาดระหว่างสร้างคลิป'"></p>
+                </div>
+                <button @click="deleteJob(selectedJob.id, selectedJob.status)" class="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-semibold shrink-0">ลบคลิปนี้ทิ้ง</button>
+              </div>
+
+              <!-- Adaptive Video Player (16:9 or 9:16) -->
+              <div class="mb-6 flex flex-col items-center">
+                <div class="w-full bg-black rounded-2xl overflow-hidden border border-slate-700/80 shadow-2xl" :class="isSelectedJobLandscape() ? 'max-w-2xl aspect-video' : 'max-w-[260px] aspect-[9/16]'">
+                  <template x-if="selectedJob.preview_video_path && selectedJob.status !== 'rejected'">
+                    <video :src="'/api/jobs/' + selectedJob.id + '/video?t=' + videoTimestamp" controls autoplay loop playsinline class="w-full h-full object-contain bg-black"></video>
+                  </template>
+                  <template x-if="!selectedJob.preview_video_path || selectedJob.status === 'rejected'">
+                    <div class="w-full h-full flex flex-col items-center justify-center p-6 text-center text-slate-400">
+                      <template x-if="selectedJob.status === 'failed' || selectedJob.status === 'rejected'">
+                        <div class="space-y-3">
+                          <i class="fa-solid fa-circle-xmark text-3xl text-red-400 block"></i>
+                          <span class="text-xs text-red-300 block" x-text="selectedJob.status === 'rejected' ? 'คลิปนี้ถูกปฏิเสธไม่ผ่าน QC และลบไฟล์แล้ว' : 'ไม่สามารถสร้างไฟล์วิดีโอได้'"></span>
+                          <button @click="deleteJob(selectedJob.id, selectedJob.status)" class="px-4 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-semibold">ลบออกจากรายการถาวร</button>
+                        </div>
+                      </template>
+                      <template x-if="selectedJob.status !== 'failed' && selectedJob.status !== 'rejected'">
+                        <div>
+                          <i class="fa-solid fa-spinner animate-spin text-3xl mb-2 text-indigo-400"></i>
+                          <span class="text-xs block">กำลังสร้างบท พากย์เสียง และเรนเดอร์ฉาก 2D...</span>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+                <div class="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+                  <span>สัดส่วน: <strong class="text-slate-200" x-text="selectedJob.script_data?.product?.aspect_ratio || '9:16'"></strong></span>
+                  <span>ตัวละครหลัก: <strong class="text-slate-200" x-text="getCutoutCharacterName(selectedJob.character_id)"></strong></span>
+                  <span>เอนจิน: <strong class="text-indigo-300" x-text="getEngineLabel(selectedJob.script_data?.product?.motion_engine)"></strong></span>
+                </div>
+              </div>
+
+              <!-- Scene Inspector -->
+              <div>
+                <h3 class="text-sm font-bold text-white mb-3 flex items-center gap-2">
+                  <i class="fa-solid fa-layer-group text-indigo-400"></i>
+                  รายละเอียดและแก้ไขแต่ละฉาก (Scene Inspector)
+                </h3>
+
+                <div class="space-y-4">
+                  <template x-for="scene in (selectedJob.script_data?.scenes || [])" :key="scene.scene_number">
+                    <div class="bg-slate-800/30 border border-slate-800 rounded-xl p-4">
+                      <div class="flex flex-col sm:flex-row items-start gap-4">
+                        <div class="bg-slate-900 rounded-lg overflow-hidden border border-slate-700 shrink-0" :class="isSelectedJobLandscape() ? 'w-36 aspect-video' : 'w-20 aspect-[9/16]'">
+                          <img :src="'/api/jobs/' + selectedJob.id + '/scene/' + scene.scene_number + '/image?t=' + videoTimestamp" class="w-full h-full object-cover" onerror="this.style.display='none'">
+                        </div>
+
+                        <div class="flex-1 min-w-0 w-full space-y-2.5">
+                          <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-indigo-400">
+                              ฉากที่ <span x-text="scene.scene_number"></span>
+                              <span x-show="scene.cutout_spec?.scene_id" class="ml-2 px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-normal" x-text="getCutoutSceneName(scene.cutout_spec?.scene_id)"></span>
+                            </span>
+                            <span class="text-[11px] text-slate-400 font-mono" x-text="(scene.duration_sec || 0) + 's'"></span>
+                          </div>
+
+                          <!-- Quick Cutout Scene Prompt & Framing Controls -->
+                          <template x-if="scene.cutout_spec">
+                            <div class="space-y-2">
+                              <div>
+                                <label class="text-[10px] text-emerald-300 block mb-0.5">Prompt ฉากหลัง (แก้ข้อความแล้วกดเรนเดอร์ฉากนี้ใหม่ เพื่อเจนภาพฉากใหม่):</label>
+                                <input type="text" x-model="scene.cutout_spec.scene_prompt" placeholder="เช่น ป่าดงดิบหมอกลง หรือ ตลาดน้ำไทยตอนเช้า หรือ ดาวเคราะห์ในอวกาศ" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500">
+                              </div>
+                              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                                <div>
+                                  <label class="text-[10px] text-slate-400 block mb-0.5">ฉากจากคลัง (หรือเจนสด):</label>
+                                  <select x-model="scene.cutout_spec.scene_id" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white">
+                                    <option value="">-- เจนสดจาก Prompt ด้านบน --</option>
+                                    <template x-for="sc in cutoutScenes" :key="sc.id">
+                                      <option :value="sc.id" x-text="sc.name"></option>
+                                    </template>
+                                  </select>
+                                </div>
+                                <template x-if="scene.cutout_spec.actors && scene.cutout_spec.actors.length > 0">
+                                  <div>
+                                    <label class="text-[10px] text-slate-400 block mb-0.5">ระยะตัวละคร (Shot):</label>
+                                    <select x-model="scene.cutout_spec.actors[0].shot_type" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white">
+                                      <option value="medium">ครึ่งตัว (Medium - แนะนำ)</option>
+                                      <option value="wide">เต็มตัว (Wide)</option>
+                                      <option value="closeup">ระยะใกล้ (Close-up)</option>
+                                      <option value="none">โชว์ฉากเต็ม ไม่มีตัวละคร</option>
+                                    </select>
+                                  </div>
+                                </template>
+                                <template x-if="scene.cutout_spec.actors && scene.cutout_spec.actors.length > 0">
+                                  <div>
+                                    <label class="text-[10px] text-slate-400 block mb-0.5">ท่าทางตัวละครหลัก:</label>
+                                    <select x-model="scene.cutout_spec.actors[0].action" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white">
+                                      <option value="talk">พูดเล่าเรื่อง (Talk)</option>
+                                      <option value="walk">เดิน (Walk + Parallax)</option>
+                                      <option value="hold_phone">ถือมือถือ (Hold Phone)</option>
+                                      <option value="point_board">ชี้เล่าข้อมูล (Point)</option>
+                                      <option value="shocked">ตกใจชูมือ (Shocked)</option>
+                                      <option value="fight_stand">ท่ายืนประลอง (Stand)</option>
+                                      <option value="ride_boat">นั่งเรือฝ่าพายุ (Ride Boat)</option>
+                                    </select>
+                                  </div>
+                                </template>
+                                <div>
+                                  <label class="text-[10px] text-slate-400 block mb-0.5">การเคลื่อนกล้อง:</label>
+                                  <select x-model="scene.cutout_spec.camera" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white">
+                                    <option value="slow_zoom_in">ซูมเข้าช้าๆ</option>
+                                    <option value="slow_zoom_out">ซูมออกช้าๆ</option>
+                                    <option value="pan_right">แพนขวา</option>
+                                    <option value="pan_left">แพนซ้าย</option>
+                                    <option value="shake">สั่นตื่นเต้น</option>
+                                    <option value="static">กล้องนิ่ง</option>
+                                  </select>
+                                </div>
+                              </div>
+                            </div>
+                          </template>
+
+                          <div>
+                            <label class="text-[11px] text-slate-400 block mb-0.5">บทพากย์ (Narration):</label>
+                            <textarea x-model="scene.narration_text" rows="2" class="w-full bg-slate-900/80 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-indigo-500"></textarea>
+                          </div>
+
+                          <div class="flex flex-wrap items-center gap-2 pt-1">
+                            <button @click="rerollScene(selectedJob.id, scene.scene_number, 'image', scene.visual_prompt, scene.narration_text, scene.cutout_spec)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs flex items-center gap-1.5 transition">
+                              <i class="fa-solid fa-clapperboard text-indigo-400"></i>
+                              เรนเดอร์ฉากนี้ใหม่
+                            </button>
+                            <button @click="rerollScene(selectedJob.id, scene.scene_number, 'voice', scene.visual_prompt, scene.narration_text, scene.cutout_spec)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs flex items-center gap-1.5 transition">
+                              <i class="fa-solid fa-microphone text-emerald-400"></i>
+                              พากย์เสียงใหม่
+                            </button>
+                            <button @click="rerollScene(selectedJob.id, scene.scene_number, 'both', scene.visual_prompt, scene.narration_text, scene.cutout_spec)" class="px-2.5 py-1.5 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-500/30 rounded-lg text-xs flex items-center gap-1.5 transition">
+                              <i class="fa-solid fa-arrows-rotate text-indigo-300"></i>
+                              ทำใหม่ทั้งภาพและเสียง
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: 2D CUTOUT STUDIO (PROMPT-TO-SCENE & REUSABLE CHARACTERS) -->
+    <div x-show="activeTab === 'studio'" x-cloak class="space-y-8">
+
+      <!-- Prompt-to-2D-Vector Scene Builder Card (Fast 3s, Free, 100% Editable) -->
+      <div class="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/35 border border-emerald-500/30 rounded-2xl p-6">
+        <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+              <i class="fa-solid fa-wand-magic-sparkles text-emerald-400"></i>
+              สร้างฉาก 2D Vector จาก Prompt (เร็ว 3 วิ ฟรี แก้ไขได้ทุกชิ้น)
+            </h2>
+            <p class="text-xs text-slate-400 mt-1">พิมพ์คำบรรยายฉากอะไรก็ได้ (ป่า ดาวเคราะห์ ตลาด ชายหาด ปราสาท ฯลฯ) ระบบจะประกอบฉาก 2D สีแบนลายเส้นคมสไตล์แบบเก่าให้ทันที และกดเข้าไปแก้สี/ป้าย/ย้ายชิ้นส่วนได้ตลอดเวลา</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button @click="autoGeneratePack()" :disabled="isGeneratingPack" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 rounded-xl text-xs font-medium flex items-center gap-1.5 transition">
+              <i class="fa-solid" :class="isGeneratingPack ? 'fa-spinner fa-spin' : 'fa-arrows-rotate text-amber-400'"></i>
+              <span x-text="isGeneratingPack ? 'กำลังซิงก์...' : 'ซิงก์ฉากและตัวละครมาตรฐาน'"></span>
+            </button>
+            <button @click="openNewCutoutSceneModal()" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-medium flex items-center gap-1.5 transition">
+              <i class="fa-solid fa-upload text-emerald-400"></i>
+              อัปโหลด PNG เอง
+            </button>
+          </div>
+        </div>
+
+        <form @submit.prevent="generatePromptScene()" class="space-y-4 text-xs">
+          <!-- Sample Prompt Quick Chips -->
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[11px] text-slate-400">ตัวอย่างกดใส่ทันที:</span>
+            <button type="button" @click="applyPromptPreset('forest')" class="px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-emerald-600/30 text-emerald-300 border border-slate-700 hover:border-emerald-500/40 text-[11px] transition">ป่าลึกลับมีกองไฟ</button>
+            <button type="button" @click="applyPromptPreset('planet')" class="px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 text-indigo-300 border border-slate-700 hover:border-indigo-500/40 text-[11px] transition">ดาวเคราะห์และยาน UFO</button>
+            <button type="button" @click="applyPromptPreset('market')" class="px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-amber-600/30 text-amber-300 border border-slate-700 hover:border-amber-500/40 text-[11px] transition">ตลาดนัดไทยตอนเย็น</button>
+            <button type="button" @click="applyPromptPreset('beach')" class="px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-sky-600/30 text-sky-300 border border-slate-700 hover:border-sky-500/40 text-[11px] transition">ชายหาดทะเลสดใส</button>
+            <button type="button" @click="applyPromptPreset('temple')" class="px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-yellow-600/30 text-yellow-300 border border-slate-700 hover:border-yellow-500/40 text-[11px] transition">วัดไทยและเจดีย์ทอง</button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <div class="md:col-span-5">
+              <label class="block text-slate-300 font-medium mb-1">ชื่อฉาก (ไม่บังคับ)</label>
+              <input type="text" x-model="promptSceneForm.name" placeholder="เช่น ตลาดน้ำยามเช้า หรือ ปราสาทกลางหิมะ" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-emerald-500">
+            </div>
+            <div class="md:col-span-7">
+              <label class="block text-slate-300 font-medium mb-1">โทนอารมณ์สี (Mood)</label>
+              <select x-model="promptSceneForm.style_preset" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+                <option value="flat_cutout_2d">การ์ตูน 2D สีแบนคม สไตล์ต้นฉบับ (แนะนำ)</option>
+                <option value="warm_evening">โทนเย็นอบอุ่น / พระอาทิตย์ตก</option>
+                <option value="night_mystery">โทนกลางคืน / แสงจันทร์ลึกลับ</option>
+                <option value="bright_day">โทนกลางวันสีสดใส</option>
+                <option value="scifi_neon">โทนไซไฟ / อวกาศสีม่วงฟ้า</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-slate-300 font-medium mb-1">Prompt บรรยายฉากที่ต้องการ (พิมพ์ไทยหรืออังกฤษ) *</label>
+            <textarea x-model="promptSceneForm.prompt" required rows="2" placeholder="เช่น ปราสาทบนยอดเขาหิมะ มีต้นสน กองไฟ และป้ายบอกทาง หรือ ตลาดนัดไทยตอนเย็นมีเต็นท์ลายทางและร้านผัดไทย" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-emerald-500"></textarea>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] text-slate-400 mr-1">เอฟเฟกต์ขยับซ้อนทับ:</span>
+              <template x-for="fx in availableEffects" :key="fx.id">
+                <button type="button" @click="togglePromptEffect(fx.id)" :class="promptSceneForm.default_effects.includes(fx.id) ? 'bg-emerald-600/30 text-emerald-200 border-emerald-400' : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-600'" class="px-2.5 py-1 rounded-lg border text-[11px] transition" x-text="fx.label"></button>
+              </template>
+            </div>
+
+            <button type="submit" :disabled="isGeneratingPromptScene || !promptSceneForm.prompt.trim()" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold rounded-xl text-xs flex items-center gap-2 transition shrink-0">
+              <i class="fa-solid" :class="isGeneratingPromptScene ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'"></i>
+              <span x-text="isGeneratingPromptScene ? 'กำลังประกอบฉาก 2D (~3 วิ)...' : 'สร้างฉาก 2D จาก Prompt'"></span>
+            </button>
+          </div>
+
+          <div x-show="promptSceneStatus" class="flex flex-wrap items-center gap-3 text-xs">
+            <span x-text="promptSceneStatus" :class="promptSceneStatusOk ? 'text-emerald-400' : 'text-amber-300'"></span>
+            <button x-show="lastGeneratedScene" type="button" @click="openSceneEditor(lastGeneratedScene)" class="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-[11px] font-semibold">
+              <i class="fa-solid fa-sliders mr-1"></i> เปิดแก้ไขฉากนี้ทันที
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Saved 2D Vector & Editable Blueprint Scene Library -->
+      <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5 pb-3 border-b border-slate-800">
+          <div>
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+              <i class="fa-solid fa-panorama text-emerald-400"></i>
+              คลังฉาก 2D Vector แบบเก่าและแบบแก้ไขได้ (<span x-text="cutoutScenes.length"></span> ฉาก)
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">กดปุ่ม "แก้ไขฉาก" เพื่อเปลี่ยนสี ป้ายข้อความ เพิ่ม/ลบ หรือขยับตำแหน่งต้นไม้ เต็นท์ ดาวเคราะห์ และพร็อพได้ทันทีแบบเรียลไทม์</p>
+          </div>
+          <button @click="fetchCutoutLibrary()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs flex items-center gap-1.5 transition">
+            <i class="fa-solid fa-rotate-right"></i> รีเฟรชคลัง
+          </button>
+        </div>
+
+        <div x-show="cutoutScenes.length > 0" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <template x-for="sc in cutoutScenes" :key="sc.id">
+            <div class="bg-slate-950/70 border border-slate-800 hover:border-emerald-500/50 rounded-2xl overflow-hidden flex flex-col transition">
+              <div class="aspect-video bg-slate-900 relative overflow-hidden border-b border-slate-800 flex items-center justify-center">
+                <template x-if="sc.preview_url">
+                  <img :src="appendCacheBust(sc.preview_url)" class="w-full h-full object-cover" loading="lazy">
+                </template>
+                <template x-if="!sc.preview_url">
+                  <div class="text-center p-4 text-slate-500 text-xs">
+                    <i class="fa-solid fa-image text-2xl mb-1 block"></i>
+                    กำลังเตรียมพรีวิว
+                  </div>
+                </template>
+                <span class="absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-semibold border" :class="sc.render_type === 'vector_blueprint' ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/40' : (sc.render_type === 'png' ? 'bg-slate-900/90 text-slate-300 border-slate-700' : 'bg-indigo-950/90 text-indigo-300 border-indigo-500/40')" x-text="sc.render_type === 'vector_blueprint' ? '2D แก้ไขได้' : (sc.render_type === 'png' ? 'PNG' : 'ฉากแบบเก่า')"></span>
+                <div class="absolute bottom-2 right-2 flex items-center gap-1.5">
+                  <button x-show="sc.render_type !== 'png'" @click="openSceneEditor(sc)" class="px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow transition flex items-center gap-1">
+                    <i class="fa-solid fa-sliders text-[9px]"></i> แก้ไขฉาก
+                  </button>
+                  <button @click="openLivePreview('scene', sc)" class="px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-slate-900/90 hover:bg-emerald-600 text-white border border-slate-700 transition flex items-center gap-1">
+                    <i class="fa-solid fa-play text-[9px]"></i> ดูสด
+                  </button>
+                </div>
+              </div>
+              <div class="p-3 flex-1 flex flex-col justify-between">
+                <div>
+                  <div class="flex items-start justify-between gap-2">
+                    <h3 class="text-xs font-bold text-white leading-snug" x-text="sc.name"></h3>
+                    <button @click="deleteCutoutScene(sc.id)" class="text-slate-500 hover:text-red-400 text-xs p-0.5" title="ลบฉาก"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-1 line-clamp-2" x-text="sc.description || sc.prompt || 'ฉาก 2D Cutout'"></p>
+                </div>
+                <div class="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500 font-mono">
+                  <span x-text="sc.blueprint ? ((sc.blueprint.elements || []).length + ' ชิ้นส่วน') : (sc.template || 'vector')"></span>
+                  <span x-text="sc.id"></span>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- Reusable Characters (10 Distinct Characters: 5 Male / 5 Female) -->
+      <div class="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5 pb-3 border-b border-slate-800">
+          <div>
+            <h2 class="text-base font-bold text-white flex items-center gap-2">
+              <i class="fa-solid fa-user-astronaut text-indigo-400"></i>
+              คลังตัวละคร 2D Cutout (<span x-text="cutoutCharacters.length"></span> ตัว)
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">ตัวละครมาตรฐาน 10 ตัว (ชาย 5 / หญิง 5) มีเอกลักษณ์ต่างกัน ขยับปากตามเสียงพากย์จริง หรือสร้างเพิ่ม/อัปโหลด PNG ได้</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex bg-slate-950 border border-slate-800 rounded-xl p-0.5 text-xs">
+              <button @click="charGenderFilter = 'all'" :class="charGenderFilter === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400'" class="px-3 py-1 rounded-lg transition">ทั้งหมด</button>
+              <button @click="charGenderFilter = 'male'" :class="charGenderFilter === 'male' ? 'bg-indigo-600 text-white' : 'text-slate-400'" class="px-3 py-1 rounded-lg transition">ผู้ชาย (<span x-text="cutoutCharacters.filter(c => c.gender === 'male').length"></span>)</button>
+              <button @click="charGenderFilter = 'female'" :class="charGenderFilter === 'female' ? 'bg-indigo-600 text-white' : 'text-slate-400'" class="px-3 py-1 rounded-lg transition">ผู้หญิง (<span x-text="cutoutCharacters.filter(c => c.gender === 'female').length"></span>)</button>
+            </div>
+            <button @click="autoGeneratePack()" :disabled="isGeneratingPack" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 rounded-xl text-xs font-medium flex items-center gap-1.5 transition">
+              <i class="fa-solid" :class="isGeneratingPack ? 'fa-spinner fa-spin' : 'fa-arrows-rotate text-amber-400'"></i>
+              <span x-text="isGeneratingPack ? 'กำลังซิงก์...' : 'ซิงก์พรีวิว 10 ตัวละคร'"></span>
+            </button>
+            <button @click="openNewCutoutCharModal()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition">
+              <i class="fa-solid fa-plus"></i>
+              สร้างตัวละครเพิ่ม
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+          <template x-for="ch in filteredCutoutCharacters()" :key="ch.id">
+            <div class="bg-slate-950/70 border border-slate-800 hover:border-indigo-500/50 rounded-2xl overflow-hidden flex flex-col transition">
+              <div class="aspect-[4/4.3] bg-slate-900 relative overflow-hidden border-b border-slate-800 flex items-center justify-center">
+                <template x-if="ch.preview_url">
+                  <img :src="appendCacheBust(ch.preview_url)" class="w-full h-full object-cover" loading="lazy">
+                </template>
+                <template x-if="!ch.preview_url">
+                  <div class="text-center p-4 text-slate-500 text-xs">
+                    <i class="fa-solid fa-user text-2xl mb-1 block"></i>
+                    กดซิงก์พรีวิว 10 ตัวละคร
+                  </div>
+                </template>
+                <span class="absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-semibold border" :class="ch.gender === 'male' ? 'bg-sky-950/85 text-sky-300 border-sky-500/30' : 'bg-pink-950/85 text-pink-300 border-pink-500/30'" x-text="ch.gender === 'male' ? 'ชาย' : 'หญิง'"></span>
+                <button @click="openLivePreview('char', ch)" class="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-slate-900/90 hover:bg-indigo-600 text-white border border-slate-700 transition flex items-center gap-1">
+                  <i class="fa-solid fa-play text-[9px]"></i> ดูขยับสด
+                </button>
+              </div>
+              <div class="p-3 flex-1 flex flex-col justify-between">
+                <div>
+                  <div class="flex items-start justify-between gap-1">
+                    <h3 class="text-xs font-bold text-white leading-snug" x-text="ch.name"></h3>
+                    <button @click="deleteCutoutChar(ch.id)" class="text-slate-500 hover:text-red-400 text-xs p-0.5" title="ลบตัวละคร"><i class="fa-solid fa-trash"></i></button>
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-1 line-clamp-2" x-text="ch.description || 'พร้อมใช้งานเล่าเรื่องในทุกฉาก'"></p>
+                </div>
+                <div class="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500">
+                  <span x-text="ch.render_type === 'png' ? 'Hybrid PNG' : (ch.appearance?.outfit_type || 'vector')"></span>
+                  <span class="font-mono" x-text="ch.id"></span>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: DISTRIBUTION & MULTI-PLATFORM UPLOADER -->
+    <div x-show="activeTab === 'distribution'" x-cloak class="space-y-8">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-share-nodes text-pink-400"></i>
+            ระบบกระจายคลิปหลายแพลตฟอร์ม & บัญชี
+          </h2>
+          <p class="text-xs text-slate-400 mt-1">แยก Persistent Session & Proxy ต่อบัญชี</p>
+        </div>
+        <div class="flex items-center gap-3">
+          <button @click="fetchDistributionData()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs flex items-center gap-1.5 transition">
+            <i class="fa-solid fa-rotate-right"></i> รีเฟรช
+          </button>
+          <button @click="showNewAccountModal = true" class="px-4 py-2 bg-pink-600 hover:bg-pink-500 text-white font-medium rounded-xl text-xs flex items-center gap-1.5 transition">
+            <i class="fa-solid fa-user-plus"></i> เพิ่มบัญชีโซเชียล
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-6">
+        <h3 class="text-sm font-bold text-white mb-4">บัญชีโซเชียลที่เชื่อมต่อ</h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4" x-show="accounts.length > 0">
+          <template x-for="acc in accounts" :key="acc.id">
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h4 class="text-xs font-bold text-white" x-text="acc.name"></h4>
+                  <p class="text-[10px] text-slate-400 uppercase font-mono" x-text="acc.platform"></p>
+                </div>
+                <button @click="deleteAccount(acc.id)" class="text-slate-500 hover:text-red-400 text-xs"><i class="fa-solid fa-trash"></i></button>
+              </div>
+              <div class="mt-4 pt-3 border-t border-slate-800 flex gap-2">
+                <button @click="loginAccount(acc.id)" class="flex-1 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs">ล็อกอิน</button>
+                <button @click="checkAccountStatus(acc.id)" class="py-1.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs">เช็กสถานะ</button>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div x-show="accounts.length === 0" class="text-center py-6 text-slate-500 text-xs">ยังไม่มีบัญชีที่เชื่อมต่อ</div>
+      </div>
+
+      <div class="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-6">
+        <h3 class="text-sm font-bold text-white mb-4">คลิปพร้อมโพสต์ (โฟลเดอร์ 02_ready)</h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4" x-show="readyVideos.length > 0">
+          <template x-for="video in readyVideos" :key="video.filename">
+            <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+              <div>
+                <p class="text-xs font-bold text-white truncate" x-text="video.filename"></p>
+                <p class="text-[11px] text-slate-400 mt-1" x-text="video.size_mb + ' MB'"></p>
+              </div>
+              <button @click="openUploadModal(video.filename)" class="mt-4 w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-medium">โพสต์ไปยังโซเชียล</button>
+            </div>
+          </template>
+        </div>
+        <div x-show="readyVideos.length === 0" class="text-center py-6 text-slate-500 text-xs">ยังไม่มีคลิปที่อนุมัติใน 02_ready</div>
+      </div>
+    </div>
+  </main>
+
+  <!-- MODAL: CREATE NEW VIDEO STORY JOB -->
+  <div x-show="showNewJobModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+    <div @click.away="showNewJobModal = false" class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl p-6 shadow-2xl my-8">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+        <h3 class="text-base font-bold text-white flex items-center gap-2">
+          <i class="fa-solid fa-clapperboard text-indigo-400"></i>
+          สร้างตอนใหม่ให้ตัวละครหลักเดินเรื่อง
+        </h3>
+        <button @click="showNewJobModal = false" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+
+      <form @submit.prevent="createJob()" class="space-y-4 text-xs">
+        <!-- Row 1: Mode + Aspect Ratio -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 font-semibold mb-1.5">รูปแบบคลิป</label>
+            <select x-model="newJob.mode" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="cutout_story">การ์ตูนเล่าเรื่อง 2D Cutout (ตัวละครเดินเรื่อง - แนะนำ)</option>
+              <option value="dark_fable">นิทาน Dark Fantasy (ภาพ AI)</option>
+              <option value="standard_affiliate">รีวิวสินค้าทั่วไป</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 font-semibold mb-1.5">สัดส่วนหน้าจอ (Aspect Ratio)</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" @click="newJob.aspect_ratio = '16:9'" :class="newJob.aspect_ratio === '16:9' ? 'bg-indigo-600 text-white border-indigo-500 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800'" class="py-2 px-3 rounded-xl border transition">
+                16:9 แนวนอน
+              </button>
+              <button type="button" @click="newJob.aspect_ratio = '9:16'" :class="newJob.aspect_ratio === '9:16' ? 'bg-indigo-600 text-white border-indigo-500 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800'" class="py-2 px-3 rounded-xl border transition">
+                9:16 แนวตั้ง
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 2: Lead Character + Duration -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-indigo-300 font-semibold mb-1">ตัวละครหลักเดินเรื่อง (จากคลัง)</label>
+            <select x-model="newJob.lead_character_id" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <template x-for="ch in cutoutCharacters" :key="ch.id">
+                <option :value="ch.id" x-text="ch.name"></option>
+              </template>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 font-semibold mb-1">ความยาวเป้าหมาย</label>
+            <select x-model.number="newJob.target_duration_sec" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="25">25 วินาที (3 ฉาก กระชับ)</option>
+              <option value="40">40 วินาที (4 ฉาก แนะนำ)</option>
+              <option value="55">55 วินาที (เล่าละเอียด)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Row 3: Story Title -->
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-slate-300 font-semibold">หัวข้อเรื่องเล่า / ชื่อตอน *</label>
+            <button type="button" @click="randomFableTopic()" class="text-[11px] text-amber-300 hover:text-amber-200 underline">สุ่มไอเดียเรื่องเล่า</button>
+          </div>
+          <input type="text" x-model="newJob.name" required placeholder="เช่น คืนพายุกลางอ่าวไทย หรือ ข่าวไวรัลเศรษฐกิจล่าสุด" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500">
+        </div>
+
+        <!-- Row 4: Online Info URL & Source Notes -->
+        <div class="p-3.5 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2.5">
+          <label class="block text-emerald-300 font-semibold">ข้อมูลจากอินเทอร์เน็ตสำหรับให้ตัวละครนำไปเล่า (ไม่บังคับ)</label>
+          <div class="flex gap-2">
+            <input type="url" x-model="newJob.source_url" placeholder="วางลิงก์ข่าวหรือบทความ https://... (เพื่อให้ระบบดึงเนื้อหาอัตโนมัติ)" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+            <button type="button" @click="fetchWebUrl()" :disabled="isFetchingUrl || !newJob.source_url" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/40 disabled:opacity-40 text-emerald-300 border border-emerald-500/30 rounded-lg font-medium transition">
+              <span x-text="isFetchingUrl ? 'กำลังดึง...' : 'ดึงข้อมูล'"></span>
+            </button>
+          </div>
+          <textarea x-model="newJob.source_notes" rows="3" placeholder="หรือวางข้อความ/สรุปข้อมูลที่หาจากเน็ตตรงนี้เพื่อให้ตัวละครหลักนำไปเล่าพร้อมขึ้นการ์ดข้อมูลประกอบ..." class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"></textarea>
+        </div>
+
+        <!-- Row 5: Scene Generation Mode & Library Picker -->
+        <div x-show="newJob.mode === 'cutout_story'" class="p-3.5 bg-slate-950/70 border border-slate-800 rounded-xl space-y-3">
+          <label class="block text-indigo-300 font-semibold">วิธีสร้างฉาก 2D Vector ในคลิปนี้</label>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" @click="newJob.scene_mode = 'auto_prompt'" :class="newJob.scene_mode === 'auto_prompt' ? 'bg-emerald-600/25 text-emerald-200 border-emerald-500 font-semibold' : 'bg-slate-900 text-slate-400 border-slate-800'" class="p-2.5 rounded-xl border text-left transition">
+              <div class="text-xs">AI ออกแบบฉาก 2D Vector ใหม่ตามบทอัตโนมัติ</div>
+              <div class="text-[10px] opacity-80 mt-0.5">เร็ว 3 วิ/ฉาก ฟรี สไตล์แบบเก่า แก้สี/ป้าย/พร็อพทีหลังได้</div>
+            </button>
+            <button type="button" @click="newJob.scene_mode = 'library_only'" :class="newJob.scene_mode === 'library_only' ? 'bg-indigo-600/25 text-indigo-200 border-indigo-500 font-semibold' : 'bg-slate-900 text-slate-400 border-slate-800'" class="p-2.5 rounded-xl border text-left transition">
+              <div class="text-xs">ใช้ฉาก 2D ที่เตรียมไว้ในคลัง</div>
+              <div class="text-[10px] opacity-80 mt-0.5">สลับใช้ฉากแบบเก่าและฉากที่สร้างเก็บไว้ในคลังทันที</div>
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label x-show="newJob.scene_mode === 'auto_prompt'" class="flex items-center gap-2 text-slate-300 cursor-pointer">
+              <input type="checkbox" x-model="newJob.save_generated_scenes" class="rounded bg-slate-900 border-slate-700">
+              <span>บันทึกฉาก 2D ที่ AI ออกแบบสดเก็บเข้าคลังไว้แก้ไข/ใช้ซ้ำด้วย</span>
+            </label>
+          </div>
+
+          <div x-show="cutoutScenes.length > 0">
+            <label class="block text-slate-400 text-[11px] mb-1.5">ล็อกฉากจากคลังที่อยากใช้ในตอนนี้ (เว้นว่าง = AI เลือก/ออกแบบให้อัตโนมัติ):</label>
+            <div class="flex flex-wrap gap-1.5">
+              <template x-for="sc in cutoutScenes" :key="sc.id">
+                <button type="button" @click="togglePreferredScene(sc.id)" :class="newJob.preferred_scene_ids.includes(sc.id) ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-600'" class="px-2.5 py-1 rounded-lg border text-[11px] transition" x-text="sc.name"></button>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-3 border-t border-slate-800">
+          <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
+            <input type="checkbox" x-model="newJob.multi_speaker" class="rounded bg-slate-950 border-slate-700">
+            <span>เสียงพากย์หลายตัวละคร (ผู้บรรยาย + ตัวละคร)</span>
+          </label>
+          <div class="flex gap-2">
+            <button type="button" @click="showNewJobModal = false" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl">ยกเลิก</button>
+            <button type="submit" :disabled="isSubmitting" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold rounded-xl flex items-center gap-1.5">
+              <i class="fa-solid fa-play"></i>
+              <span>เริ่มสร้างคลิป</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE CUTOUT CHARACTER (VECTOR RIG OR HYBRID PNG) -->
+  <div x-show="showCutoutCharModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div @click.away="showCutoutCharModal = false" class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+        <h3 class="text-base font-bold text-white">สร้างตัวละคร 2D เก็บเข้าคลัง</h3>
+        <button @click="showCutoutCharModal = false" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form @submit.prevent="saveCutoutChar()" class="space-y-3.5 text-xs">
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" @click="newCutoutChar.render_type = 'vector'" :class="newCutoutChar.render_type === 'vector' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-400 border-slate-800'" class="py-2 rounded-xl border font-semibold">สร้างด้วย 2D Vector Rig</button>
+          <button type="button" @click="newCutoutChar.render_type = 'png'" :class="newCutoutChar.render_type === 'png' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-400 border-slate-800'" class="py-2 rounded-xl border font-semibold">อัปโหลด PNG (Hybrid)</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 mb-1">ชื่อตัวละคร *</label>
+            <input type="text" x-model="newCutoutChar.name" required placeholder="เช่น พี่บอย (นักเล่าข่าว)" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">เสียงพากย์ประจำตัว</label>
+            <select x-model="newCutoutChar.voice_name" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="th-TH-NiwatNeural">เสียงชาย (Niwat)</option>
+              <option value="th-TH-PremwadeeNeural">เสียงหญิง (Premwadee)</option>
+            </select>
+          </div>
+        </div>
+
+        <div x-show="newCutoutChar.render_type === 'vector'" class="grid grid-cols-2 gap-3 p-3 bg-slate-950/80 border border-slate-800 rounded-xl">
+          <div>
+            <label class="block text-slate-400 mb-1">ทรงผม</label>
+            <select x-model="newCutoutChar.appearance.hair_style" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white">
+              <option value="spiky">ผมตั้ง (Spiky)</option>
+              <option value="neat">ผมสั้นเรียบ (Neat)</option>
+              <option value="side_part">ผมแสกข้าง (Side Part)</option>
+              <option value="elder_part">ผมหงอกผู้เฒ่า (Elder)</option>
+              <option value="cap_back">หมวกแก๊ปกลับหลัง (Cap)</option>
+              <option value="long">ผมยาวตรง (Long)</option>
+              <option value="bob_clip">ผมบ๊อบติดกิ๊บ (Bob)</option>
+              <option value="ponytail">ผมมัดหางม้า (Ponytail)</option>
+              <option value="wavy_long">ผมยาวหยักศก (Wavy)</option>
+              <option value="bun">ผมมวย (Bun)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">ชุดเสื้อผ้า</label>
+            <select x-model="newCutoutChar.appearance.outfit_type" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white">
+              <option value="hoodie">เสื้อฮู้ดดี้ (Hoodie)</option>
+              <option value="suit_tie">สูท + เนกไท (Suit)</option>
+              <option value="plaid_sash">เชิ้ตลายสก๊อต + ผ้าขาวม้า</option>
+              <option value="lab_coat">เสื้อกาวน์หมอ + หูฟัง</option>
+              <option value="sport_jacket">แจ็กเก็ตสปอร์ต (Sport)</option>
+              <option value="apron">เสื้อ + ผ้ากันเปื้อน (Apron)</option>
+              <option value="tank">เสื้อแขนกุด (Tank)</option>
+              <option value="blazer">สูทเบลเซอร์ผู้ประกาศ</option>
+              <option value="sweater_scarf">ไหมพรม + ผ้าพันคอ</option>
+              <option value="trench_coat">เสื้อโค้ทนักสืบ (Trench)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">สีเสื้อ</label>
+            <input type="color" x-model="newCutoutChar.appearance.top_color" class="w-full h-8 bg-slate-900 rounded cursor-pointer">
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">สีกางเกง</label>
+            <input type="color" x-model="newCutoutChar.appearance.bottom_color" class="w-full h-8 bg-slate-900 rounded cursor-pointer">
+          </div>
+          <label class="flex items-center gap-2 text-slate-300"><input type="checkbox" x-model="newCutoutChar.appearance.glasses"> ใส่แว่นตา</label>
+          <label class="flex items-center gap-2 text-slate-300"><input type="checkbox" x-model="newCutoutChar.appearance.blush"> แก้มชมพู</label>
+        </div>
+
+        <div x-show="newCutoutChar.render_type === 'png'" class="p-3 bg-slate-950/80 border border-slate-800 rounded-xl space-y-2">
+          <label class="block text-slate-300">เลือกไฟล์ PNG ตัวละคร (แนะนำพื้นหลังโปร่งใส)</label>
+          <input type="file" accept="image/png,image/webp,image/jpeg" @change="handleCutoutUpload($event, 'character')" class="w-full text-xs text-slate-300">
+          <p x-show="newCutoutChar.png_path" class="text-[11px] text-emerald-400">อัปโหลดไฟล์แล้ว: <span x-text="newCutoutChar.png_path"></span></p>
+        </div>
+
+        <div>
+          <label class="block text-slate-300 mb-1">คำอธิบายบุคลิก (เพื่อให้ AI เขียนบทตรงนิสัย)</label>
+          <input type="text" x-model="newCutoutChar.description" placeholder="เช่น คุยสนุก ชอบเล่าเรื่องแปลกจากต่างประเทศ" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+        </div>
+
+        <div class="pt-3 border-t border-slate-800 flex justify-end gap-2">
+          <button type="button" @click="showCutoutCharModal = false" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl">ยกเลิก</button>
+          <button type="submit" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl">บันทึกเข้าคลัง</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: UPLOAD CUSTOM SCENE PNG -->
+  <div x-show="showCutoutSceneModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div @click.away="showCutoutSceneModal = false" class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+        <h3 class="text-base font-bold text-white">อัปโหลดภาพฉากหลัง (PNG / JPG) เก็บเข้าคลัง</h3>
+        <button @click="showCutoutSceneModal = false" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form @submit.prevent="saveCutoutScene()" class="space-y-3.5 text-xs">
+        <div>
+          <label class="block text-slate-300 mb-1">ชื่อฉาก *</label>
+          <input type="text" x-model="newCutoutScene.name" required placeholder="เช่น ตลาดน้ำยามเช้า หรือ วิวภูเขาหิมะ" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+        </div>
+
+        <div class="p-3 bg-slate-950/80 border border-slate-800 rounded-xl space-y-2">
+          <label class="block text-slate-300">เลือกไฟล์ภาพฉากหลัง (PNG / JPG / WebP) *</label>
+          <input type="file" accept="image/png,image/webp,image/jpeg" @change="handleCutoutUpload($event, 'scene')" class="w-full text-xs text-slate-300">
+          <p x-show="newCutoutScene.bg_png_path" class="text-[11px] text-emerald-400">อัปโหลดไฟล์แล้ว: <span x-text="newCutoutScene.bg_png_path"></span></p>
+        </div>
+
+        <div>
+          <label class="block text-slate-300 mb-1">คำอธิบายฉาก (เพื่อให้ AI เลือกฉากให้ตรงเนื้อเรื่อง)</label>
+          <input type="text" x-model="newCutoutScene.description" placeholder="เช่น เหมาะสำหรับฉากผจญภัยในป่า หรือ เล่าข่าวในเมือง" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+        </div>
+
+        <div class="pt-3 border-t border-slate-800 flex justify-end gap-2">
+          <button type="button" @click="showCutoutSceneModal = false" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl">ยกเลิก</button>
+          <button type="submit" :disabled="!newCutoutScene.bg_png_path" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold rounded-xl">บันทึกฉากเข้าคลัง</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: SETTINGS -->
+  <div x-show="showSettingsModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div @click.away="showSettingsModal = false" class="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+      <div class="p-5 border-b border-slate-800 flex items-center justify-between sticky top-0 bg-slate-900 z-10">
+        <h3 class="font-bold text-base text-white">ตั้งค่าเอนจินวิดีโอ & API Keys</h3>
+        <button @click="showSettingsModal = false" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form @submit.prevent="saveSettings()" class="p-5 space-y-4 text-xs">
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Gemini API Key (.env)</label>
+          <div class="flex gap-2">
+            <input type="password" x-model="settingsForm.gemini_api_key" :placeholder="config.has_api_key ? ('บันทึกไว้แล้ว: ' + config.api_key_masked) : 'วาง API Key ที่นี่'" class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+            <button type="button" @click="testApiKey()" :disabled="isTestingKey" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 rounded-xl font-medium">
+              <span x-text="isTestingKey ? 'กำลังเช็ก...' : 'ทดสอบ Key'"></span>
+            </button>
+          </div>
+          <p x-show="keyTestMessage" x-text="keyTestMessage" :class="keyTestOk ? 'text-emerald-400' : 'text-rose-400'" class="mt-1.5 text-[11px]"></p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 font-medium mb-1">ผู้สร้างภาพฉาก (Prompt-to-Scene)</label>
+            <select x-model="settingsForm.scene_gen_provider" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="auto">อัตโนมัติ (CF / HF -> Pollinations ฟรี)</option>
+              <option value="pollinations">Pollinations FLUX (ฟรี ไม่ต้องใช้ Key)</option>
+              <option value="cloudflare">Cloudflare Workers AI (ฟรี ไว 2 วิ)</option>
+              <option value="huggingface">Hugging Face FLUX (ฟรี ไว 3 วิ)</option>
+              <option value="gemini_imagen">Gemini Nano Banana (Paid Tier)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 font-medium mb-1">สไตล์ฉากเริ่มต้น</label>
+            <select x-model="settingsForm.scene_style_preset" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="thai_2d_story">นิทาน/เรื่องเล่า 2D สีอบอุ่น</option>
+              <option value="dark_fantasy">ดาร์กแฟนตาซี / ลึกลับ</option>
+              <option value="watercolor_warm">สีน้ำพาสเทล สดใส</option>
+              <option value="scifi_cosmic">ไซไฟ / อวกาศ / อนาคต</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 font-medium mb-1">เครื่องยนต์ภาพ/วิดีโอ</label>
+            <select x-model="settingsForm.motion_engine" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="cutout_2d">2D Cutout Hybrid (ฟรี / ขยับได้)</option>
+              <option value="ken_burns">Ken Burns (ภาพนิ่ง Pan & Zoom)</option>
+              <option value="gemini_omni">Gemini Omni AI (ต้องใช้ Paid Tier)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 font-medium mb-1">สัดส่วนเริ่มต้น</label>
+            <select x-model="settingsForm.aspect_ratio" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="16:9">16:9 แนวนอน (1920x1080)</option>
+              <option value="9:16">9:16 แนวตั้ง (1080x1920)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 font-medium mb-1">โมเดลเขียนบท (LLM)</label>
+            <select x-model="settingsForm.llm_model" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (ใช้ได้ Free Tier)</option>
+              <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (Free Tier)</option>
+              <option value="gemma-4-26b-a4b-it">Gemma 4 26B (Free Tier)</option>
+              <option value="gemini-helium">Gemini Helium (Paid/Standard)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 font-medium mb-1">เสียงพากย์หลัก (Edge-TTS)</label>
+            <select x-model="settingsForm.voice_name" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+              <option value="th-TH-NiwatNeural">นิวัฒน์ (ชาย)</option>
+              <option value="th-TH-PremwadeeNeural">เปรมวดี (หญิง)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Optional Free Fast Image Providers (Progressive Disclosure) -->
+        <details class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+          <summary class="cursor-pointer font-medium text-slate-300 flex items-center justify-between">
+            <span>API สร้างภาพฟรีความเร็วสูง (Cloudflare / Hugging Face — ไม่บังคับ)</span>
+            <span class="text-[10px] text-emerald-400" x-text="(config.has_cloudflare_token || config.has_hf_token) ? 'เชื่อมต่อแล้ว' : 'ใช้ Pollinations ฟรี'"></span>
+          </summary>
+          <div class="mt-3 space-y-2.5">
+            <p class="text-[11px] text-slate-400">ใส่ Token ฟรีเพื่อเร่งความเร็วการสร้างฉากเหลือ 2-4 วินาทีต่อภาพ (ไม่ติดคูลดาวน์ 45 วิของ Pollinations ฟรี)</p>
+            <div class="grid grid-cols-2 gap-2">
+              <input type="text" x-model="settingsForm.cloudflare_account_id" placeholder="Cloudflare Account ID" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white">
+              <input type="password" x-model="settingsForm.cloudflare_api_token" :placeholder="config.has_cloudflare_token ? 'บันทึก Cloudflare Token แล้ว' : 'Cloudflare API Token'" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white">
+            </div>
+            <input type="password" x-model="settingsForm.hf_api_token" :placeholder="config.has_hf_token ? 'บันทึก Hugging Face Token แล้ว' : 'Hugging Face Access Token (hf_...)'" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white">
+          </div>
+        </details>
+
+        <div class="pt-3 border-t border-slate-800 flex justify-end gap-2">
+          <button type="button" @click="showSettingsModal = false" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl">ยกเลิก</button>
+          <button type="submit" :disabled="isSavingSettings" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl">บันทึกการตั้งค่า</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD SOCIAL ACCOUNT -->
+  <div x-show="showNewAccountModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div @click.away="showNewAccountModal = false" class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6">
+      <h3 class="text-base font-bold text-white mb-4">เพิ่มบัญชีโซเชียล</h3>
+      <form @submit.prevent="saveAccount()" class="space-y-3 text-xs">
+        <select x-model="newAccount.platform" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+          <option value="youtube">YouTube</option>
+          <option value="tiktok">TikTok</option>
+          <option value="facebook">Facebook</option>
+        </select>
+        <input type="text" x-model="newAccount.name" required placeholder="ชื่อช่อง / บัญชี" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+        <input type="text" x-model="newAccount.proxy" placeholder="Proxy (ไม่บังคับ)" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="showNewAccountModal = false" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl">ยกเลิก</button>
+          <button type="submit" class="px-4 py-2 bg-pink-600 text-white rounded-xl font-semibold">บันทึก</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: UPLOAD VIDEO -->
+  <div x-show="showUploadModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div @click.away="showUploadModal = false" class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6">
+      <h3 class="text-base font-bold text-white mb-4">โพสต์วิดีโอ</h3>
+      <form @submit.prevent="submitUpload()" class="space-y-3 text-xs">
+        <input type="text" x-model="uploadForm.video_filename" readonly class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-400">
+        <select x-model="uploadForm.account_id" required class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+          <option value="">-- เลือกบัญชี --</option>
+          <template x-for="a in accounts" :key="a.id"><option :value="a.id" x-text="a.name + ' (' + a.platform + ')'"></option></template>
+        </select>
+        <textarea x-model="uploadForm.caption" required rows="3" placeholder="แคปชั่น" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2 text-white"></textarea>
+        <input type="text" x-model="uploadForm.hashtags" placeholder="แฮชแท็กคั่นด้วยช่องว่าง" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white">
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="showUploadModal = false" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl">ยกเลิก</button>
+          <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold">ส่งโพสต์</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: VISUAL 2D SCENE EDITOR (REAL-TIME LIVE EDITING) -->
+  <div x-show="showSceneEditorModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/85 backdrop-blur-sm">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="text-sm font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-sliders text-emerald-400"></i>
+            ตัวแก้ไขฉาก 2D Cutout แบบเรียลไทม์ (Visual Scene Editor)
+          </h3>
+          <p class="text-[11px] text-slate-400">ปรับสี ป้ายข้อความ เพิ่ม/ลบ หรือย้ายชิ้นส่วนแล้วเห็นผลทันทีด้านซ้าย</p>
+        </div>
+        <button @click="closeSceneEditor()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+
+      <template x-if="editingScene">
+        <div class="grid grid-cols-1 lg:grid-cols-12 flex-1 overflow-hidden">
+          <!-- Left: Live Real-Time Canvas Preview -->
+          <div class="lg:col-span-6 p-4 border-b lg:border-b-0 lg:border-r border-slate-800 flex flex-col gap-3 overflow-y-auto bg-slate-950/50">
+            <div class="aspect-video bg-black rounded-xl overflow-hidden border border-slate-700 shadow-lg w-full shrink-0">
+              <iframe x-ref="sceneEditorFrame" :src="editorIframeUrl" @load="pushEditorPreview()" class="w-full h-full border-0"></iframe>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <input type="text" x-model="editingScene.name" placeholder="ชื่อฉาก" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-white font-semibold">
+              <button type="button" @click="editorHideActors = !editorHideActors; reloadEditorPreview()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-[11px] shrink-0">
+                <span x-text="editorHideActors ? 'แสดงตัวละครเทียบขนาด' : 'ซ่อนตัวละคร'"></span>
+              </button>
+            </div>
+
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1.5">เอฟเฟกต์ขยับซ้อนทับ:</label>
+              <div class="flex flex-wrap gap-1.5">
+                <template x-for="fx in editorEffectsList" :key="fx.id">
+                  <button type="button" @click="toggleEditorEffect(fx.id)" :class="(editingScene.default_effects || []).includes(fx.id) ? 'bg-emerald-600/30 text-emerald-200 border-emerald-400' : 'bg-slate-900 text-slate-400 border-slate-800'" class="px-2.5 py-1 rounded-lg border text-[11px] transition" x-text="fx.label"></button>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Property & Prop Controls -->
+          <div class="lg:col-span-6 p-4 overflow-y-auto space-y-4 text-xs">
+            <!-- A. Classic Scene Palette Controls -->
+            <template x-if="editingScene.render_type !== 'vector_blueprint'">
+              <div class="space-y-3 bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+                <h4 class="font-bold text-indigo-300">ปรับแต่งสีและป้ายข้อความ (ฉากแบบเก่า)</h4>
+                <div class="grid grid-cols-2 gap-3">
+                  <template x-if="editingScene.template === 'night_shophouse'">
+                    <div class="col-span-2 grid grid-cols-2 gap-3">
+                      <div><label class="text-slate-400 block mb-1">ข้อความป้ายหน้าร้าน</label><input type="text" x-model="editingScene.palette.sign_text" @input="pushEditorPreview()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"></div>
+                      <div><label class="text-slate-400 block mb-1">สีผนังตึกแถว</label><input type="color" x-model="editingScene.palette.wall_color" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                      <div><label class="text-slate-400 block mb-1">สีฟ้าด้านบน</label><input type="color" x-model="editingScene.palette.sky_top" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                      <div><label class="text-slate-400 block mb-1">สีฟ้าด้านล่าง</label><input type="color" x-model="editingScene.palette.sky_bottom" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                    </div>
+                  </template>
+                  <template x-if="editingScene.template === 'stormy_sea'">
+                    <div class="col-span-2 grid grid-cols-2 gap-3">
+                      <div><label class="text-slate-400 block mb-1">ชื่อเรือข้างลำเรือ</label><input type="text" x-model="editingScene.palette.boat_name" @input="pushEditorPreview()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"></div>
+                      <div><label class="text-slate-400 block mb-1">สีน้ำทะเล</label><input type="color" x-model="editingScene.palette.sea_front" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                      <div><label class="text-slate-400 block mb-1">สีท้องฟ้าพายุบน</label><input type="color" x-model="editingScene.palette.sky_top" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                      <div><label class="text-slate-400 block mb-1">สีท้องฟ้าพายุล่าง</label><input type="color" x-model="editingScene.palette.sky_bottom" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                    </div>
+                  </template>
+                  <template x-if="editingScene.template === 'thai_kitchen'">
+                    <div class="col-span-2 grid grid-cols-3 gap-3">
+                      <div><label class="text-slate-400 block mb-1">สีผนังบน</label><input type="color" x-model="editingScene.palette.wall_top" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                      <div><label class="text-slate-400 block mb-1">สีกระเบื้อง A</label><input type="color" x-model="editingScene.palette.tile_a" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                      <div><label class="text-slate-400 block mb-1">สีกระเบื้อง B</label><input type="color" x-model="editingScene.palette.tile_b" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                    </div>
+                  </template>
+                  <template x-if="editingScene.template === 'arena_stage'">
+                    <div class="col-span-2 grid grid-cols-2 gap-3">
+                      <div><label class="text-slate-400 block mb-1">ป้ายรอบการแข่งขัน</label><input type="text" x-model="editingScene.palette.round_label" @input="pushEditorPreview()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"></div>
+                      <div><label class="text-slate-400 block mb-1">สีเส้นวงแหวนเวที</label><input type="color" x-model="editingScene.palette.ring_gold" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                    </div>
+                  </template>
+                  <template x-if="editingScene.template === 'story_studio'">
+                    <div class="col-span-2 grid grid-cols-2 gap-3">
+                      <div><label class="text-slate-400 block mb-1">สีผนังสตูดิโอบน</label><input type="color" x-model="editingScene.palette.wall_top" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                      <div><label class="text-slate-400 block mb-1">สีผนังสตูดิโอล่าง</label><input type="color" x-model="editingScene.palette.wall_bottom" @input="pushEditorPreview()" class="w-full h-9 bg-slate-900 rounded cursor-pointer"></div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+
+            <!-- B. Editable 2D Vector Blueprint Controls -->
+            <template x-if="editingScene.render_type === 'vector_blueprint' && editingScene.blueprint">
+              <div class="space-y-4">
+                <!-- Sky, Celestial & Ground -->
+                <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-3">
+                  <h4 class="font-bold text-emerald-300">1. ท้องฟ้า ดวงดาว และพื้นดิน</h4>
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div><label class="text-[10px] text-slate-400 block mb-1">สีท้องฟ้าบน</label><input type="color" x-model="editingScene.blueprint.sky.top" @input="pushEditorPreview()" class="w-full h-8 bg-slate-900 rounded cursor-pointer"></div>
+                    <div><label class="text-[10px] text-slate-400 block mb-1">สีท้องฟ้าล่าง</label><input type="color" x-model="editingScene.blueprint.sky.bottom" @input="pushEditorPreview()" class="w-full h-8 bg-slate-900 rounded cursor-pointer"></div>
+                    <div>
+                      <label class="text-[10px] text-slate-400 block mb-1">วัตถุบนท้องฟ้า</label>
+                      <select x-model="editingScene.blueprint.celestial.type" @change="pushEditorPreview()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white text-[11px]">
+                        <option value="none">ไม่มี</option>
+                        <option value="moon">ดวงจันทร์</option>
+                        <option value="sun">ดวงอาทิตย์</option>
+                        <option value="ringed_planet">ดาวเสาร์มีวงแหวน</option>
+                        <option value="twin_planets">ดาวเคราะห์คู่</option>
+                        <option value="nebula">เนบิวลา</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="text-[10px] text-slate-400 block mb-1">โทนแสงรวม</label>
+                      <select x-model="editingScene.blueprint.lighting.tint" @change="pushEditorPreview()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white text-[11px]">
+                        <option value="none">ปกติ</option>
+                        <option value="warm_glow">อบอุ่น (Warm)</option>
+                        <option value="moonlight">แสงจันทร์</option>
+                        <option value="neon_purple">นีออนม่วง</option>
+                        <option value="sunset">แสงเย็น</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label class="text-[10px] text-slate-400 block mb-1">รูปแบบพื้น</label>
+                      <select x-model="editingScene.blueprint.ground.type" @change="pushEditorPreview()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white text-[11px]">
+                        <option value="grass">สนามหญ้า</option>
+                        <option value="dirt_path">ทางเดินดินในป่า</option>
+                        <option value="road">ถนนในเมือง</option>
+                        <option value="alien_rock">พื้นผิวดาวเคราะห์</option>
+                        <option value="sand">หาดทราย</option>
+                        <option value="water">ผิวน้ำ</option>
+                        <option value="tile_floor">พื้นกระเบื้อง</option>
+                        <option value="wood_floor">พื้นไม้</option>
+                        <option value="snow">พื้นหิมะ</option>
+                      </select>
+                    </div>
+                    <div><label class="text-[10px] text-slate-400 block mb-1">สีพื้นหลัก</label><input type="color" x-model="editingScene.blueprint.ground.color" @input="pushEditorPreview()" class="w-full h-8 bg-slate-900 rounded cursor-pointer"></div>
+                    <div><label class="text-[10px] text-slate-400 block mb-1">สีพื้นรอง/เส้น</label><input type="color" x-model="editingScene.blueprint.ground.accent_color" @input="pushEditorPreview()" class="w-full h-8 bg-slate-900 rounded cursor-pointer"></div>
+                  </div>
+                </div>
+
+                <!-- Modular Props List + Add Prop -->
+                <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h4 class="font-bold text-emerald-300">2. ชิ้นส่วนในฉาก (<span x-text="(editingScene.blueprint.elements || []).length"></span> ชิ้น)</h4>
+                    <div class="flex items-center gap-1.5">
+                      <select x-model="newPropType" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white">
+                        <template x-for="pt in propCatalog" :key="pt.id">
+                          <option :value="pt.id" x-text="pt.label"></option>
+                        </template>
+                      </select>
+                      <button type="button" @click="addEditorProp()" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-semibold">
+                        <i class="fa-solid fa-plus mr-0.5"></i> เพิ่มชิ้นส่วน
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                    <template x-for="(el, idx) in editingScene.blueprint.elements" :key="el.id || idx">
+                      <div class="bg-slate-900/90 border rounded-xl p-2.5 transition" :class="selectedPropIndex === idx ? 'border-emerald-500/70' : 'border-slate-800'">
+                        <div @click="selectedPropIndex = (selectedPropIndex === idx ? -1 : idx)" class="flex items-center justify-between cursor-pointer">
+                          <div class="flex items-center gap-2">
+                            <span class="w-3.5 h-3.5 rounded-full border border-white/30 inline-block" :style="'background:' + el.color"></span>
+                            <span class="font-semibold text-white" x-text="getPropLabel(el.type)"></span>
+                            <span x-show="el.label" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px]" x-text="el.label"></span>
+                          </div>
+                          <div class="flex items-center gap-2 text-slate-400">
+                            <span class="font-mono text-[10px]" x-text="'X:' + Math.round(el.x*100) + '% Y:' + Math.round(el.y*100) + '%'"></span>
+                            <button type="button" @click.stop="removeEditorProp(idx)" class="text-slate-500 hover:text-red-400 px-1" title="ลบชิ้นส่วน"><i class="fa-solid fa-trash"></i></button>
+                          </div>
+                        </div>
+
+                        <div x-show="selectedPropIndex === idx" class="mt-2.5 pt-2.5 border-t border-slate-800 space-y-2">
+                          <div class="grid grid-cols-3 gap-2">
+                            <div>
+                              <label class="text-[10px] text-slate-400 block">ตำแหน่งซ้าย-ขวา (<span x-text="Math.round(el.x*100)"></span>%)</label>
+                              <input type="range" min="0.05" max="0.95" step="0.01" x-model.number="el.x" @input="pushEditorPreview()" class="w-full accent-emerald-500">
+                            </div>
+                            <div>
+                              <label class="text-[10px] text-slate-400 block">ตำแหน่งบน-ล่าง (<span x-text="Math.round(el.y*100)"></span>%)</label>
+                              <input type="range" min="0.10" max="0.95" step="0.01" x-model.number="el.y" @input="pushEditorPreview()" class="w-full accent-emerald-500">
+                            </div>
+                            <div>
+                              <label class="text-[10px] text-slate-400 block">ขนาด (<span x-text="el.scale"></span>x)</label>
+                              <input type="range" min="0.4" max="1.9" step="0.05" x-model.number="el.scale" @input="pushEditorPreview()" class="w-full accent-emerald-500">
+                            </div>
+                          </div>
+                          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                            <div><label class="text-[10px] text-slate-400 block mb-0.5">สีหลัก</label><input type="color" x-model="el.color" @input="pushEditorPreview()" class="w-full h-7 bg-slate-950 rounded cursor-pointer"></div>
+                            <div><label class="text-[10px] text-slate-400 block mb-0.5">สีรอง</label><input type="color" x-model="el.accent" @input="pushEditorPreview()" class="w-full h-7 bg-slate-950 rounded cursor-pointer"></div>
+                            <div>
+                              <label class="text-[10px] text-slate-400 block mb-0.5">การขยับ</label>
+                              <select x-model="el.anim" @change="pushEditorPreview()" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px] text-white">
+                                <option value="none">นิ่ง</option>
+                                <option value="sway">แกว่งเบาๆ</option>
+                                <option value="bob">ลอยขึ้นลง</option>
+                                <option value="pulse">กระพริบขยาย</option>
+                                <option value="drift">ลอยซ้ายขวา</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label class="text-[10px] text-slate-400 block mb-0.5">ป้ายข้อความ</label>
+                              <input type="text" x-model="el.label" @input="pushEditorPreview()" placeholder="ข้อความบนป้าย" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-white">
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <div class="px-5 py-3.5 border-t border-slate-800 flex items-center justify-between shrink-0 bg-slate-900">
+        <span class="text-[11px] text-slate-400">การแก้ไขทั้งหมดจะถูกบันทึกเป็นไฟล์ JSON ในคลังฉาก และนำไปใช้ในคลิปทันที</span>
+        <div class="flex items-center gap-2">
+          <button type="button" @click="closeSceneEditor()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs">ยกเลิก</button>
+          <button type="button" @click="saveEditedScene()" :disabled="isSavingEditor" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold rounded-xl text-xs flex items-center gap-1.5">
+            <i class="fa-solid" :class="isSavingEditor ? 'fa-spinner fa-spin' : 'fa-floppy-disk'"></i>
+            <span x-text="isSavingEditor ? 'กำลังบันทึกและสร้างพรีวิว...' : 'บันทึกฉากและอัปเดตพรีวิว'"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LIVE ANIMATION PREVIEW -->
+  <div x-show="showLivePreviewModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+    <div @click.away="showLivePreviewModal = false; livePreviewUrl = ''" class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-white" x-text="livePreviewTitle">พรีวิวขยับสด</h3>
+        <button @click="showLivePreviewModal = false; livePreviewUrl = ''" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <div class="aspect-video bg-black w-full">
+        <template x-if="livePreviewUrl">
+          <iframe :src="livePreviewUrl" class="w-full h-full border-0"></iframe>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function videoApp() {
+      return {
+        activeTab: 'pipeline',
+        jobs: [],
+        cutoutCharacters: [],
+        cutoutScenes: [],
+        charGenderFilter: 'all',
+        isGeneratingPack: false,
+        isGeneratingPromptScene: false,
+        promptSceneStatus: '',
+        promptSceneStatusOk: true,
+        lastGeneratedScene: null,
+        showSceneEditorModal: false,
+        editingScene: null,
+        editorIframeUrl: '',
+        editorHideActors: true,
+        selectedPropIndex: 0,
+        newPropType: 'pine_tree',
+        isSavingEditor: false,
+        propCatalog: [
+          { id: 'pine_tree', label: 'ต้นสน (Pine Tree)', color: '#1f5e42', accent: '#34d399', anim: 'sway' },
+          { id: 'broad_tree', label: 'ต้นไม้ใหญ่ (Tree)', color: '#2b7552', accent: '#4ade80', anim: 'sway' },
+          { id: 'palm_tree', label: 'ต้นมะพร้าว (Palm)', color: '#16a34a', accent: '#84cc16', anim: 'sway' },
+          { id: 'mushroom', label: 'เห็ดจุดแดง (Mushroom)', color: '#ef4444', accent: '#fef9c3', anim: 'none' },
+          { id: 'bush', label: 'พุ่มไม้ (Bush)', color: '#15803d', accent: '#fb7185', anim: 'sway' },
+          { id: 'rock', label: 'โขดหิน (Rock)', color: '#64748b', accent: '#94a3b8', anim: 'none' },
+          { id: 'campfire', label: 'กองไฟขยับได้ (Campfire)', color: '#f97316', accent: '#fef08a', anim: 'none' },
+          { id: 'flower', label: 'ดอกไม้ (Flower)', color: '#f472b6', accent: '#facc15', anim: 'sway' },
+          { id: 'cactus', label: 'กระบองเพชร (Cactus)', color: '#15803d', accent: '#4ade80', anim: 'none' },
+          { id: 'striped_tent', label: 'เต็นท์ตลาดลายทาง (Tent)', color: '#dc2626', accent: '#fef3c7', anim: 'none' },
+          { id: 'market_stall', label: 'แผงอาหารไทย (Stall)', color: '#0d9488', accent: '#fff7ed', anim: 'none' },
+          { id: 'lantern_string', label: 'สายไฟราวโคมไฟ (Lanterns)', color: '#f97316', accent: '#facc15', anim: 'sway' },
+          { id: 'lamp_post', label: 'เสาไฟถนน (Lamp Post)', color: '#334155', accent: '#fef08a', anim: 'none' },
+          { id: 'signpost', label: 'ป้ายบอกทาง (Signpost)', color: '#fef3c7', accent: '#78350f', anim: 'none' },
+          { id: 'shophouse', label: 'ตึกแถวไทย (Shophouse)', color: '#4f6ca6', accent: '#fde047', anim: 'none' },
+          { id: 'house', label: 'บ้านพัก (House)', color: '#f5ebe0', accent: '#dc2626', anim: 'none' },
+          { id: 'pagoda', label: 'เจดีย์ไทยทอง (Pagoda)', color: '#eab308', accent: '#fef08a', anim: 'none' },
+          { id: 'castle', label: 'ปราสาท (Castle)', color: '#94a3b8', accent: '#3b82f6', anim: 'none' },
+          { id: 'crystal', label: 'คริสตัลเรืองแสง (Crystal)', color: '#22d3ee', accent: '#67e8f9', anim: 'pulse' },
+          { id: 'ufo', label: 'ยาน UFO (UFO)', color: '#cbd5e1', accent: '#22d3ee', anim: 'bob' },
+          { id: 'rocket', label: 'จรวดอวกาศ (Rocket)', color: '#f8fafc', accent: '#ef4444', anim: 'none' },
+          { id: 'planet_small', label: 'ดาวเคราะห์เล็ก (Planet)', color: '#38bdf8', accent: '#e0f2fe', anim: 'bob' },
+          { id: 'alien_plant', label: 'พืชต่างดาว (Alien Plant)', color: '#a855f7', accent: '#2dd4bf', anim: 'sway' },
+          { id: 'cloud', label: 'ก้อนเมฆ (Cloud)', color: '#ffffff', accent: '#e2e8f0', anim: 'drift' },
+          { id: 'boat', label: 'เรือโดยสาร (Boat)', color: '#f8fafc', accent: '#2563eb', anim: 'bob' },
+          { id: 'car', label: 'รถยนต์ (Car)', color: '#ef4444', accent: '#bae6fd', anim: 'none' },
+          { id: 'bench', label: 'ม้านั่งสวน (Bench)', color: '#92400e', accent: '#b45309', anim: 'none' },
+          { id: 'pot_steam', label: 'หม้อต้มควันลอย (Pot)', color: '#94a3b8', accent: '#e2e8f0', anim: 'none' },
+          { id: 'table', label: 'โต๊ะไม้ (Table)', color: '#92400e', accent: '#b45309', anim: 'none' },
+          { id: 'bookshelf', label: 'ชั้นหนังสือ (Bookshelf)', color: '#78350f', accent: '#f59e0b', anim: 'none' },
+          { id: 'window_frame', label: 'หน้าต่าง (Window)', color: '#f8fafc', accent: '#38bdf8', anim: 'none' },
+          { id: 'coral', label: 'ปะการัง (Coral)', color: '#fb7185', accent: '#fda4af', anim: 'sway' },
+          { id: 'iceberg', label: 'ภูเขาน้ำแข็ง (Iceberg)', color: '#bae6fd', accent: '#e0f2fe', anim: 'none' }
+        ],
+        availableEffects: [
+          { id: 'fog', label: 'หมอก' },
+          { id: 'fireflies', label: 'หิ่งห้อย' },
+          { id: 'stars', label: 'ดวงดาว' },
+          { id: 'rain', label: 'ฝนตก' },
+          { id: 'steam', label: 'ไอน้ำ/ควัน' },
+          { id: 'spotlight', label: 'ลำแสง' }
+        ],
+        editorEffectsList: [
+          { id: 'fog', label: 'หมอก' },
+          { id: 'fireflies', label: 'หิ่งห้อย' },
+          { id: 'sparkles', label: 'ประกายแสง' },
+          { id: 'stars', label: 'ดวงดาว' },
+          { id: 'rain', label: 'ฝนตก' },
+          { id: 'steam', label: 'ไอน้ำ/ควัน' },
+          { id: 'snow', label: 'หิมะ' },
+          { id: 'spotlight', label: 'ลำแสง' }
+        ],
+        promptSceneForm: {
+          name: '',
+          prompt: '',
+          style_preset: 'flat_cutout_2d',
+          aspect_ratio: '16:9',
+          default_effects: ['paper_grain']
+        },
+        showLivePreviewModal: false,
+        livePreviewUrl: '',
+        livePreviewTitle: '',
+        previewTimestamp: Date.now(),
+        selectedJob: null,
+        config: {},
+        showNewJobModal: false,
+        showCutoutCharModal: false,
+        showCutoutSceneModal: false,
+        showSettingsModal: false,
+        showNewAccountModal: false,
+        showUploadModal: false,
+        isRefreshing: false,
+        isSubmitting: false,
+        isFetchingUrl: false,
+        isSavingSettings: false,
+        isTestingKey: false,
+        keyTestMessage: '',
+        keyTestOk: false,
+        videoTimestamp: Date.now(),
+
+        newJob: {
+          mode: 'cutout_story',
+          aspect_ratio: '16:9',
+          lead_character_id: 'char_non',
+          scene_mode: 'auto_prompt',
+          style_preset: 'thai_2d_story',
+          save_generated_scenes: true,
+          name: '',
+          story_theme: '',
+          source_url: '',
+          source_notes: '',
+          preferred_scene_ids: [],
+          target_duration_sec: 40,
+          multi_speaker: true
+        },
+        newCutoutChar: {
+          name: '',
+          render_type: 'vector',
+          gender: 'male',
+          voice_name: 'th-TH-NiwatNeural',
+          description: '',
+          png_path: null,
+          appearance: {
+            skin_color: '#f3c7a2',
+            hair_style: 'spiky',
+            hair_color: '#1c1c24',
+            outfit_type: 'hoodie',
+            top_color: '#e56a1f',
+            accent_color: '#c95314',
+            bottom_color: '#3d4c63',
+            shoe_color: '#272d38',
+            glasses: false,
+            blush: false,
+            age_lines: false,
+            height_scale: 1.0
+          }
+        },
+        newCutoutScene: {
+          name: '',
+          render_type: 'png',
+          template: 'ai_backdrop',
+          bg_png_path: null,
+          description: '',
+          palette: {}
+        },
+        settingsForm: {
+          gemini_api_key: '',
+          cloudflare_account_id: '',
+          cloudflare_api_token: '',
+          hf_api_token: '',
+          scene_gen_provider: 'auto',
+          scene_style_preset: 'thai_2d_story',
+          llm_model: 'gemini-3.5-flash-lite',
+          motion_engine: 'cutout_2d',
+          aspect_ratio: '16:9',
+          voice_name: 'th-TH-NiwatNeural'
+        },
+        accounts: [],
+        readyVideos: [],
+        uploadTasks: [],
+        newAccount: { platform: 'youtube', name: '', proxy: '' },
+        uploadForm: { video_filename: '', account_id: '', caption: '', hashtags: '' },
+
+        async initApp() {
+          await this.fetchConfig();
+          await this.fetchCutoutLibrary();
+          await this.fetchJobs();
+          setInterval(() => this.fetchJobs(false), 5000);
+        },
+
+        async fetchConfig() {
+          try {
+            const res = await fetch('/api/config');
+            this.config = await res.json();
+          } catch (e) { console.error(e); }
+        },
+
+        async fetchCutoutLibrary() {
+          try {
+            const [cRes, sRes] = await Promise.all([
+              fetch('/api/cutout/characters'),
+              fetch('/api/cutout/scenes')
+            ]);
+            this.cutoutCharacters = await cRes.json();
+            this.cutoutScenes = await sRes.json();
+          } catch (e) { console.error(e); }
+        },
+
+        async fetchJobs(showSpinner = true) {
+          if (showSpinner) this.isRefreshing = true;
+          try {
+            const res = await fetch('/api/jobs');
+            this.jobs = await res.json();
+            if (this.selectedJob) {
+              const updated = this.jobs.find(j => j.id === this.selectedJob.id);
+              if (updated) this.selectedJob = updated;
+            } else if (this.jobs.length > 0) {
+              this.selectedJob = this.jobs[0];
+            }
+          } catch (e) { console.error(e); }
+          finally { if (showSpinner) this.isRefreshing = false; }
+        },
+
+        selectJob(job) {
+          this.selectedJob = job;
+          this.videoTimestamp = Date.now();
+        },
+
+        isSelectedJobLandscape() {
+          const ratio = this.selectedJob?.script_data?.product?.aspect_ratio;
+          return ratio === '16:9';
+        },
+
+        openNewJobModal() {
+          this.newJob = {
+            mode: this.config.content_mode || 'cutout_story',
+            aspect_ratio: this.config.aspect_ratio || '16:9',
+            lead_character_id: this.cutoutCharacters[0]?.id || 'char_non',
+            scene_mode: 'auto_prompt',
+            style_preset: this.config.scene_style_preset || 'thai_2d_story',
+            save_generated_scenes: true,
+            name: '',
+            story_theme: '',
+            source_url: '',
+            source_notes: '',
+            preferred_scene_ids: [],
+            target_duration_sec: this.config.target_duration_sec || 40,
+            multi_speaker: true
+          };
+          this.showNewJobModal = true;
+        },
+
+        togglePreferredScene(sceneId) {
+          const idx = this.newJob.preferred_scene_ids.indexOf(sceneId);
+          if (idx >= 0) this.newJob.preferred_scene_ids.splice(idx, 1);
+          else this.newJob.preferred_scene_ids.push(sceneId);
+        },
+
+        async fetchWebUrl() {
+          if (!this.newJob.source_url) return;
+          this.isFetchingUrl = true;
+          try {
+            const res = await fetch('/api/web/fetch', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: this.newJob.source_url })
+            });
+            const data = await res.json();
+            if (res.ok) {
+              if (!this.newJob.name && data.title) this.newJob.name = data.title;
+              this.newJob.source_notes = (data.title ? ('หัวข้อ: ' + data.title + '\n') : '') + (data.content || '');
+            } else {
+              alert(data.detail || 'ดึงข้อมูลไม่สำเร็จ');
+            }
+          } catch (e) { alert('ดึงข้อมูลไม่สำเร็จ: ' + e); }
+          finally { this.isFetchingUrl = false; }
+        },
+
+        async createJob() {
+          this.isSubmitting = true;
+          try {
+            const payload = Object.assign({}, this.newJob, {
+              story_theme: this.newJob.name,
+              motion_engine: this.newJob.mode === 'cutout_story' ? 'cutout_2d' : this.config.motion_engine
+            });
+            const res = await fetch('/api/jobs', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            this.showNewJobModal = false;
+            await this.fetchJobs();
+            if (data.job) this.selectJob(data.job);
+          } catch (e) { alert('สร้างงานไม่สำเร็จ: ' + e); }
+          finally { this.isSubmitting = false; }
+        },
+
+        async rerollScene(jobId, sceneNum, assetType, newPrompt, newText, cutoutSpec) {
+          try {
+            const res = await fetch(`/api/jobs/${jobId}/reroll`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                scene_number: sceneNum,
+                asset_type: assetType,
+                visual_prompt: newPrompt,
+                narration_text: newText,
+                cutout_spec: cutoutSpec || null
+              })
+            });
+            if (res.ok) {
+              this.videoTimestamp = Date.now();
+              await this.fetchJobs();
+            } else {
+              const err = await res.json();
+              alert('Re-roll ไม่สำเร็จ: ' + (err.detail || 'Error'));
+            }
+          } catch (e) { alert('Re-roll error: ' + e); }
+        },
+
+        openNewCutoutCharModal() {
+          this.newCutoutChar = {
+            name: '', render_type: 'vector', gender: 'male', voice_name: 'th-TH-NiwatNeural',
+            description: '', png_path: null,
+            appearance: {
+              skin_color: '#f3c7a2', hair_style: 'spiky', hair_color: '#1c1c24',
+              outfit_type: 'hoodie', top_color: '#e56a1f', accent_color: '#c95314',
+              bottom_color: '#3d4c63', shoe_color: '#272d38', glasses: false, blush: false, age_lines: false, height_scale: 1.0
+            }
+          };
+          this.showCutoutCharModal = true;
+        },
+
+        openNewCutoutSceneModal() {
+          this.newCutoutScene = {
+            name: '', render_type: 'png', template: 'ai_backdrop',
+            bg_png_path: null, description: '', palette: {}
+          };
+          this.showCutoutSceneModal = true;
+        },
+
+        applyPromptPreset(key) {
+          const presets = {
+            forest: {
+              name: 'ป่าลึกลับมีกองไฟ',
+              prompt: 'ป่าดงดิบยามค่ำคืน มีต้นสน ต้นไม้ใหญ่ กองไฟ เห็ดสีแดง ป้ายไม้ทางเข้า ดวงจันทร์ และหิ่งห้อย',
+              style_preset: 'night_mystery',
+              default_effects: ['fog', 'fireflies', 'paper_grain']
+            },
+            planet: {
+              name: 'ดาวเคราะห์ต่างดาวและ UFO',
+              prompt: 'พื้นผิวดาวเคราะห์สีม่วง มีดาวเสาร์วงแหวนขนาดใหญ่ ยาน UFO จรวด คริสตัลเรืองแสง และดวงดาวเต็มฟ้า',
+              style_preset: 'scifi_neon',
+              default_effects: ['stars', 'sparkles', 'paper_grain']
+            },
+            market: {
+              name: 'ตลาดนัดไทยตอนเย็น',
+              prompt: 'ตลาดนัดสตรีทฟู้ดไทยตอนเย็น เต็นท์ลายทางหลากสี แผงผัดไทยและผลไม้ สายไฟราวโคมไฟ และเสาไฟถนน',
+              style_preset: 'warm_evening',
+              default_effects: ['steam', 'paper_grain']
+            },
+            beach: {
+              name: 'ชายหาดทะเลสดใส',
+              prompt: 'ชายหาดทะเลตอนกลางวัน แดดสดใส ทะเลคลื่นสีฟ้า ต้นมะพร้าว เรือโดยสาร เต็นท์ขายน้ำมะพร้าว และก้อนเมฆ',
+              style_preset: 'bright_day',
+              default_effects: ['paper_grain']
+            },
+            temple: {
+              name: 'วัดไทยและเจดีย์ทอง',
+              prompt: 'ลานวัดไทยยามเย็น พระอาทิตย์ตกดิน เจดีย์สีทองสง่างาม ต้นไม้ใหญ่ โคมไฟแขวน และป้ายชื่อวัด',
+              style_preset: 'warm_evening',
+              default_effects: ['fireflies', 'paper_grain']
+            }
+          };
+          const p = presets[key];
+          if (!p) return;
+          this.promptSceneForm.name = p.name;
+          this.promptSceneForm.prompt = p.prompt;
+          this.promptSceneForm.style_preset = p.style_preset;
+          this.promptSceneForm.default_effects = [...p.default_effects];
+        },
+
+        togglePromptEffect(fxId) {
+          const idx = this.promptSceneForm.default_effects.indexOf(fxId);
+          if (idx >= 0) this.promptSceneForm.default_effects.splice(idx, 1);
+          else this.promptSceneForm.default_effects.push(fxId);
+        },
+
+        async generatePromptScene() {
+          if (!this.promptSceneForm.prompt.trim()) return;
+          this.isGeneratingPromptScene = true;
+          this.lastGeneratedScene = null;
+          this.promptSceneStatusOk = true;
+          this.promptSceneStatus = 'กำลังให้ AI ประกอบฉาก 2D Vector แยกชิ้น (~3 วินาที)...';
+          try {
+            const effects = Array.from(new Set([...(this.promptSceneForm.default_effects || []), 'paper_grain']));
+            const res = await fetch('/api/cutout/scenes/generate-from-prompt', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                name: this.promptSceneForm.name,
+                prompt: this.promptSceneForm.prompt,
+                style_preset: this.promptSceneForm.style_preset,
+                aspect_ratio: this.promptSceneForm.aspect_ratio,
+                default_effects: effects
+              })
+            });
+            const data = await res.json();
+            if (res.ok) {
+              this.promptSceneStatusOk = true;
+              this.lastGeneratedScene = data;
+              this.promptSceneStatus = `ประกอบฉาก 2D "${data.name}" สำเร็จ (${(data.blueprint?.elements || []).length} ชิ้นส่วนที่แก้ไขได้)`;
+              this.promptSceneForm.name = '';
+              this.promptSceneForm.prompt = '';
+              this.previewTimestamp = Date.now();
+              await this.fetchCutoutLibrary();
+            } else {
+              this.promptSceneStatusOk = false;
+              this.promptSceneStatus = data.detail || 'สร้างฉากไม่สำเร็จ';
+            }
+          } catch (e) {
+            this.promptSceneStatusOk = false;
+            this.promptSceneStatus = 'เกิดข้อผิดพลาดในการเชื่อมต่อ: ' + e;
+          } finally {
+            this.isGeneratingPromptScene = false;
+          }
+        },
+
+        openSceneEditor(sc) {
+          if (!sc) return;
+          const copy = JSON.parse(JSON.stringify(sc));
+          copy.palette = copy.palette || {};
+          copy.default_effects = copy.default_effects || ['paper_grain'];
+          if (copy.render_type === 'vector_blueprint') {
+            copy.blueprint = copy.blueprint || {
+              sky: { top: '#1e293b', bottom: '#3b527a' },
+              celestial: { type: 'moon', x: 0.78, y: 0.2, size: 1.0, color: '#fef08a', ring_color: '#f472b6' },
+              backdrop_hills: [],
+              ground: { type: 'grass', y: 0.72, color: '#365314', accent_color: '#4d7c0f' },
+              elements: [],
+              lighting: { tint: 'none' }
+            };
+            if (!copy.blueprint.sky) copy.blueprint.sky = { top: '#1e293b', bottom: '#3b527a' };
+            if (!copy.blueprint.celestial) copy.blueprint.celestial = { type: 'none', x: 0.78, y: 0.2, size: 1.0, color: '#fef08a', ring_color: '#f472b6' };
+            if (!copy.blueprint.ground) copy.blueprint.ground = { type: 'grass', y: 0.72, color: '#365314', accent_color: '#4d7c0f' };
+            if (!copy.blueprint.lighting) copy.blueprint.lighting = { tint: 'none' };
+            if (!Array.isArray(copy.blueprint.elements)) copy.blueprint.elements = [];
+          }
+          this.editingScene = copy;
+          this.selectedPropIndex = copy.blueprint?.elements?.length ? 0 : -1;
+          this.editorHideActors = true;
+          this.editorIframeUrl = '/cutout-preview?preview=1&scene_id=' + encodeURIComponent(copy.id) + '&hide_actors=1&ratio=16:9&t=' + Date.now();
+          this.showSceneEditorModal = true;
+        },
+
+        closeSceneEditor() {
+          this.showSceneEditorModal = false;
+          this.editingScene = null;
+          this.editorIframeUrl = '';
+        },
+
+        reloadEditorPreview() {
+          if (!this.editingScene) return;
+          const ha = this.editorHideActors ? '&hide_actors=1' : '';
+          this.editorIframeUrl = '/cutout-preview?preview=1&scene_id=' + encodeURIComponent(this.editingScene.id) + ha + '&ratio=16:9&t=' + Date.now();
+        },
+
+        pushEditorPreview() {
+          const frame = this.$refs.sceneEditorFrame;
+          if (!frame || !frame.contentWindow || !this.editingScene) return;
+          frame.contentWindow.postMessage({
+            type: 'update_scene_preview',
+            scene: JSON.parse(JSON.stringify(this.editingScene)),
+            hide_actors: this.editorHideActors
+          }, '*');
+        },
+
+        toggleEditorEffect(fxId) {
+          if (!this.editingScene) return;
+          const arr = this.editingScene.default_effects || [];
+          const i = arr.indexOf(fxId);
+          if (i >= 0) arr.splice(i, 1);
+          else arr.push(fxId);
+          this.editingScene.default_effects = arr;
+          this.pushEditorPreview();
+        },
+
+        getPropLabel(typeId) {
+          const found = this.propCatalog.find(p => p.id === typeId);
+          return found ? found.label : typeId;
+        },
+
+        addEditorProp() {
+          if (!this.editingScene?.blueprint) return;
+          const meta = this.propCatalog.find(p => p.id === this.newPropType) || { id: this.newPropType, color: '#22c55e', accent: '#f59e0b', anim: 'none' };
+          const isSky = ['cloud', 'ufo', 'planet_small', 'lantern_string'].includes(meta.id);
+          this.editingScene.blueprint.elements.push({
+            id: 'el_' + Date.now().toString(36),
+            type: meta.id,
+            x: 0.50,
+            y: isSky ? 0.24 : 0.76,
+            scale: 1.0,
+            color: meta.color,
+            accent: meta.accent,
+            label: ['signpost', 'market_stall', 'striped_tent'].includes(meta.id) ? 'ข้อความใหม่' : '',
+            flip: false,
+            anim: meta.anim || 'none'
+          });
+          this.selectedPropIndex = this.editingScene.blueprint.elements.length - 1;
+          this.pushEditorPreview();
+        },
+
+        removeEditorProp(idx) {
+          if (!this.editingScene?.blueprint?.elements) return;
+          this.editingScene.blueprint.elements.splice(idx, 1);
+          this.selectedPropIndex = -1;
+          this.pushEditorPreview();
+        },
+
+        async saveEditedScene() {
+          if (!this.editingScene) return;
+          this.isSavingEditor = true;
+          try {
+            const payload = JSON.parse(JSON.stringify(this.editingScene));
+            delete payload.preview_url;
+            const res = await fetch('/api/cutout/scenes/' + encodeURIComponent(payload.id), {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+              this.previewTimestamp = Date.now();
+              await this.fetchCutoutLibrary();
+              this.closeSceneEditor();
+            } else {
+              const err = await res.json();
+              alert('บันทึกฉากไม่สำเร็จ: ' + (err.detail || 'Error'));
+            }
+          } catch (e) {
+            alert('Error: ' + e);
+          } finally {
+            this.isSavingEditor = false;
+          }
+        },
+
+        async handleCutoutUpload(event, category) {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = async () => {
+            try {
+              const res = await fetch('/api/cutout/upload', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ category, filename: file.name, data_base64: reader.result })
+              });
+              const data = await res.json();
+              if (res.ok) {
+                if (category === 'character') this.newCutoutChar.png_path = data.path;
+                else if (category === 'scene') this.newCutoutScene.bg_png_path = data.path;
+              } else {
+                alert(data.detail || 'อัปโหลดไม่สำเร็จ');
+              }
+            } catch (e) { alert('อัปโหลดไม่สำเร็จ: ' + e); }
+          };
+          reader.readAsDataURL(file);
+        },
+
+        async saveCutoutChar() {
+          const res = await fetch('/api/cutout/characters', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(this.newCutoutChar)
+          });
+          if (res.ok) {
+            this.showCutoutCharModal = false;
+            await this.fetchCutoutLibrary();
+          }
+        },
+
+        async deleteCutoutChar(id) {
+          if (!confirm('ยืนยันลบตัวละครนี้ออกจากคลัง?')) return;
+          await fetch(`/api/cutout/characters/${id}`, { method: 'DELETE' });
+          await this.fetchCutoutLibrary();
+        },
+
+        async saveCutoutScene() {
+          const res = await fetch('/api/cutout/scenes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(this.newCutoutScene)
+          });
+          if (res.ok) {
+            this.showCutoutSceneModal = false;
+            await this.fetchCutoutLibrary();
+          }
+        },
+
+        async deleteCutoutScene(id) {
+          if (!confirm('ยืนยันลบฉากนี้ออกจากคลัง?')) return;
+          await fetch(`/api/cutout/scenes/${id}`, { method: 'DELETE' });
+          await this.fetchCutoutLibrary();
+        },
+
+        async approveJob(jobId) {
+          if (!confirm('ยืนยันอนุมัติคลิปนี้และย้ายไปยัง 02_ready?')) return;
+          const res = await fetch(`/api/jobs/${jobId}/approve`, { method: 'POST' });
+          if (res.ok) await this.fetchJobs();
+        },
+
+        async rejectJob(jobId) {
+          if (!confirm('ยืนยันปฏิเสธคลิปนี้ว่าไม่ผ่าน QC? (ไฟล์ชั่วคราวจะถูกลบออก)')) return;
+          const res = await fetch(`/api/jobs/${jobId}/reject`, { method: 'POST' });
+          if (res.ok) await this.fetchJobs();
+        },
+
+        async deleteJob(jobId, status) {
+          const msg = status === 'approved'
+            ? 'คลิปนี้อนุมัติไปแล้ว ยืนยันลบรายการและไฟล์วิดีโอทิ้งถาวรหรือไม่?'
+            : 'ยืนยันลบคลิปนี้และไฟล์ทั้งหมดทิ้งถาวร?';
+          if (!confirm(msg)) return;
+          const includeReady = status === 'approved' ? 'true' : 'false';
+          const res = await fetch(`/api/jobs/${jobId}?include_ready=${includeReady}`, { method: 'DELETE' });
+          if (res.ok) {
+            if (this.selectedJob && this.selectedJob.id === jobId) this.selectedJob = null;
+            await this.fetchJobs();
+          }
+        },
+
+        failedOrRejectedCount() {
+          return this.jobs.filter(j => j.status === 'failed' || j.status === 'rejected').length;
+        },
+
+        async cleanupFailedJobs() {
+          const cnt = this.failedOrRejectedCount();
+          if (cnt === 0) return;
+          if (!confirm(`ยืนยันลบคลิปที่ไม่ผ่าน/ล้มเหลวทั้งหมด ${cnt} รายการ และล้างไฟล์ขยะออกจากเครื่อง?`)) return;
+          const res = await fetch('/api/jobs/cleanup-failed', { method: 'POST' });
+          if (res.ok) {
+            if (this.selectedJob && (this.selectedJob.status === 'failed' || this.selectedJob.status === 'rejected')) {
+              this.selectedJob = null;
+            }
+            await this.fetchJobs();
+          }
+        },
+
+        async randomFableTopic() {
+          const res = await fetch('/api/fables/random-topic');
+          const data = await res.json();
+          if (data.topic) this.newJob.name = data.topic;
+        },
+
+        openSettingsModal() {
+          this.settingsForm = {
+            gemini_api_key: '',
+            cloudflare_account_id: '',
+            cloudflare_api_token: '',
+            hf_api_token: '',
+            scene_gen_provider: this.config.scene_gen_provider || 'auto',
+            scene_style_preset: this.config.scene_style_preset || 'thai_2d_story',
+            llm_model: this.config.llm_model || 'gemini-3.5-flash-lite',
+            motion_engine: this.config.motion_engine || 'cutout_2d',
+            aspect_ratio: this.config.aspect_ratio || '16:9',
+            voice_name: this.config.voice_name || 'th-TH-NiwatNeural'
+          };
+          this.keyTestMessage = '';
+          this.showSettingsModal = true;
+        },
+
+        async testApiKey() {
+          this.isTestingKey = true;
+          this.keyTestMessage = '';
+          try {
+            const res = await fetch('/api/config/test-key', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ gemini_api_key: this.settingsForm.gemini_api_key })
+            });
+            const data = await res.json();
+            this.keyTestOk = res.ok;
+            this.keyTestMessage = res.ok ? data.message : (data.detail || 'ไม่สำเร็จ');
+          } finally { this.isTestingKey = false; }
+        },
+
+        async saveSettings() {
+          this.isSavingSettings = true;
+          try {
+            const payload = {
+              scene_gen_provider: this.settingsForm.scene_gen_provider,
+              scene_style_preset: this.settingsForm.scene_style_preset,
+              llm_model: this.settingsForm.llm_model,
+              motion_engine: this.settingsForm.motion_engine,
+              aspect_ratio: this.settingsForm.aspect_ratio,
+              voice_name: this.settingsForm.voice_name
+            };
+            if (this.settingsForm.gemini_api_key.trim()) payload.gemini_api_key = this.settingsForm.gemini_api_key.trim();
+            if (this.settingsForm.cloudflare_account_id.trim()) payload.cloudflare_account_id = this.settingsForm.cloudflare_account_id.trim();
+            if (this.settingsForm.cloudflare_api_token.trim()) payload.cloudflare_api_token = this.settingsForm.cloudflare_api_token.trim();
+            if (this.settingsForm.hf_api_token.trim()) payload.hf_api_token = this.settingsForm.hf_api_token.trim();
+            const res = await fetch('/api/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+              await this.fetchConfig();
+              this.showSettingsModal = false;
+            }
+          } finally { this.isSavingSettings = false; }
+        },
+
+        async fetchDistributionData() {
+          const [a, r, u] = await Promise.all([fetch('/api/accounts'), fetch('/api/ready-videos'), fetch('/api/upload-tasks')]);
+          this.accounts = await a.json();
+          this.readyVideos = await r.json();
+          this.uploadTasks = await u.json();
+        },
+
+        async saveAccount() {
+          const res = await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.newAccount) });
+          if (res.ok) { this.showNewAccountModal = false; await this.fetchDistributionData(); }
+        },
+
+        async deleteAccount(id) {
+          if (!confirm('ยืนยันลบบัญชีนี้?')) return;
+          await fetch(`/api/accounts/${id}`, { method: 'DELETE' });
+          await this.fetchDistributionData();
+        },
+
+        async loginAccount(id) { await fetch(`/api/accounts/${id}/login`, { method: 'POST' }); },
+        async checkAccountStatus(id) {
+          const res = await fetch(`/api/accounts/${id}/check`);
+          const data = await res.json();
+          alert(data.is_ready ? 'พร้อมใช้งาน (Active)' : 'ยังไม่ได้ล็อกอิน');
+        },
+        openUploadModal(fn) {
+          this.uploadForm = { video_filename: fn, account_id: '', caption: fn.replace('.mp4', ''), hashtags: '' };
+          this.showUploadModal = true;
+        },
+        async submitUpload() {
+          const tags = this.uploadForm.hashtags ? this.uploadForm.hashtags.split(' ').filter(Boolean) : [];
+          const res = await fetch('/api/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...this.uploadForm, hashtags: tags }) });
+          if (res.ok) { this.showUploadModal = false; await this.fetchDistributionData(); }
+        },
+
+        getCutoutCharacterName(id) {
+          if (!id) return 'นนท์ (ค่าเริ่มต้น)';
+          const c = this.cutoutCharacters.find(x => x.id === id);
+          return c ? c.name : id;
+        },
+        getCutoutSceneName(id) {
+          const s = this.cutoutScenes.find(x => x.id === id);
+          return s ? s.name : (id || '');
+        },
+        getEngineLabel(eng) {
+          const map = { cutout_2d: '2D Cutout Hybrid', ken_burns: 'Ken Burns', gemini_omni: 'Gemini Omni AI' };
+          return map[eng] || eng || '2D Cutout Hybrid';
+        },
+        filteredCutoutCharacters() {
+          if (this.charGenderFilter === 'all') return this.cutoutCharacters;
+          return this.cutoutCharacters.filter(c => c.gender === this.charGenderFilter);
+        },
+        appendCacheBust(url) {
+          if (!url) return '';
+          return url + (url.includes('?') ? '&t=' : '?t=') + this.previewTimestamp;
+        },
+        getStylePresetLabel(style) {
+          const map = {
+            thai_2d_story: 'นิทาน 2D อบอุ่น',
+            dark_fantasy: 'ดาร์กแฟนตาซี',
+            watercolor_warm: 'สีน้ำพาสเทล',
+            scifi_cosmic: 'ไซไฟ / อวกาศ'
+          };
+          return map[style] || 'ฉากอัปโหลด';
+        },
+        openLivePreview(kind, item) {
+          this.livePreviewTitle = 'พรีวิวขยับสด: ' + (item.name || item.id);
+          if (kind === 'char') {
+            this.livePreviewUrl = '/cutout-preview?preview=1&char_id=' + encodeURIComponent(item.id) + '&ratio=16:9';
+          } else {
+            this.livePreviewUrl = '/cutout-preview?preview=1&scene_id=' + encodeURIComponent(item.id) + '&ratio=16:9';
+          }
+          this.showLivePreviewModal = true;
+        },
+        async autoGeneratePack() {
+          this.isGeneratingPack = true;
+          try {
+            const res = await fetch('/api/cutout/auto-generate-pack', { method: 'POST' });
+            const data = await res.json();
+            if (res.ok) {
+              this.previewTimestamp = Date.now();
+              await this.fetchCutoutLibrary();
+              alert(`ซิงก์ตัวละครสำเร็จใน ${data.elapsed_sec} วินาที: ${data.characters_count} ตัวละคร (ชาย ${data.male_count} / หญิง ${data.female_count})`);
+            } else {
+              alert('ซิงก์ไม่สำเร็จ: ' + (data.detail || 'Error'));
+            }
+          } catch (e) {
+            alert('Error: ' + e);
+          } finally {
+            this.isGeneratingPack = false;
+          }
+        }
+      }
+    }
+  </script>
+</body>
+</html>

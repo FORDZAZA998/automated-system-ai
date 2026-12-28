@@ -1,0 +1,2069 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2D Cutout Motion Engine</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0f172a;
+      font-family: "Leelawadee UI", "Sarabun", "Tahoma", sans-serif;
+    }
+    canvas#stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script src="scenes_pack.js"></script>
+  <script>
+  (function () {
+    const canvas = document.getElementById("stage");
+    const ctx = canvas.getContext("2d", { alpha: false });
+
+    const charCanvas = document.createElement("canvas");
+    charCanvas.width = 560;
+    charCanvas.height = 820;
+    const charCtx = charCanvas.getContext("2d");
+
+    const stickerCanvas = document.createElement("canvas");
+    stickerCanvas.width = 560;
+    stickerCanvas.height = 820;
+    const stickerCtx = stickerCanvas.getContext("2d");
+
+    const silCopyCanvas = document.createElement("canvas");
+    silCopyCanvas.width = 560;
+    silCopyCanvas.height = 820;
+    const silCopyCtx = silCopyCanvas.getContext("2d");
+
+    const grainCanvas = document.createElement("canvas");
+    grainCanvas.width = 256;
+    grainCanvas.height = 256;
+    const grainCtx = grainCanvas.getContext("2d");
+
+    // Pre-generate deterministic paper grain pattern
+    (function buildGrain() {
+      const img = grainCtx.createImageData(256, 256);
+      let seed = 1337;
+      function rand() {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      }
+      for (let i = 0; i < img.data.length; i += 4) {
+        const v = Math.floor(110 + rand() * 55);
+        img.data[i] = v;
+        img.data[i + 1] = v - 2;
+        img.data[i + 2] = v - 6;
+        img.data[i + 3] = 26;
+      }
+      grainCtx.putImageData(img, 0, 0);
+    })();
+    const grainPattern = ctx.createPattern(grainCanvas, "repeat");
+
+    const loadedImages = {};
+    let state = {
+      width: 1920,
+      height: 1080,
+      duration: 10.0,
+      scene: { id: "story_studio", template: "story_studio", render_type: "vector", palette: {}, default_effects: ["paper_grain"] },
+      actors: [],
+      camera: "slow_zoom_in",
+      effects: ["paper_grain"],
+      info_card: null,
+      hud: null,
+      sign_text: "",
+      boat_name: "",
+      prop_image_src: null,
+      bg_image_src: null,
+    };
+
+    function loadImage(key, src) {
+      return new Promise((resolve) => {
+        if (!src) { resolve(null); return; }
+        if (loadedImages[key] && loadedImages[key]._src === src) {
+          resolve(loadedImages[key]);
+          return;
+        }
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img._src = src;
+        img.onload = () => { loadedImages[key] = img; resolve(img); };
+        img.onerror = () => { resolve(null); };
+        img.src = src;
+      });
+    }
+
+    function easeOutBack(x) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      const t = Math.max(0, Math.min(1, x));
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+
+    function roundRectPath(c, x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
+      c.beginPath();
+      c.moveTo(x + rr, y);
+      c.arcTo(x + w, y, x + w, y + h, rr);
+      c.arcTo(x + w, y + h, x, y + h, rr);
+      c.arcTo(x, y + h, x, y, rr);
+      c.arcTo(x, y, x + w, y, rr);
+      c.closePath();
+    }
+
+    function wrapTextLines(c, text, maxWidth) {
+      if (!text) return [];
+      const words = String(text).split(/\s+/);
+      const lines = [];
+      let current = "";
+      for (const w of words) {
+        const test = current ? current + " " + w : w;
+        if (c.measureText(test).width <= maxWidth) {
+          current = test;
+        } else {
+          if (current) lines.push(current);
+          if (c.measureText(w).width > maxWidth) {
+            let chunk = "";
+            for (const ch of w) {
+              if (c.measureText(chunk + ch).width > maxWidth && chunk) {
+                lines.push(chunk);
+                chunk = ch;
+              } else {
+                chunk += ch;
+              }
+            }
+            current = chunk;
+          } else {
+            current = w;
+          }
+        }
+      }
+      if (current) lines.push(current);
+      return lines;
+    }
+
+    // =========================================================================
+    // SCENE TEMPLATES (LAYERED 2D CUTOUT BACKGROUNDS + ANIMATED PROPS)
+    // =========================================================================
+
+    function drawNightShophouse(c, W, H, t, isWalking) {
+      const pal = state.scene.palette || {};
+      const skyTop = pal.sky_top || "#223457";
+      const skyBot = pal.sky_bottom || "#3b527c";
+      const bldgColor = pal.building || "#4c638d";
+      const litColor = pal.window_lit || "#efc464";
+      const signText = state.sign_text || pal.sign_text || "ให้เช่า";
+
+      // 1. Night Sky
+      const skyGrad = c.createLinearGradient(0, 0, 0, H * 0.55);
+      skyGrad.addColorStop(0, skyTop);
+      skyGrad.addColorStop(1, skyBot);
+      c.fillStyle = skyGrad;
+      c.fillRect(0, 0, W, H);
+
+      // Crescent / Half Moon
+      const moonX = W * 0.78;
+      const moonY = H * 0.14;
+      const moonR = Math.min(W, H) * 0.055;
+      c.save();
+      c.fillStyle = "#f4e6b8";
+      c.beginPath();
+      c.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = skyTop;
+      c.beginPath();
+      c.arc(moonX + moonR * 0.45, moonY - moonR * 0.25, moonR * 0.9, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+
+      // 2. Distant Parallax City Skyline
+      const farSpeed = isWalking ? 28 : 6;
+      const farOffset = (t * farSpeed) % (W * 0.5);
+      c.fillStyle = "#2d4066";
+      for (let rep = -1; rep < 3; rep++) {
+        const bx0 = rep * (W * 0.5) - farOffset;
+        const towers = [
+          [0.02, 0.26, 0.08], [0.11, 0.20, 0.10], [0.22, 0.30, 0.09],
+          [0.33, 0.22, 0.12], [0.46, 0.28, 0.07]
+        ];
+        for (const [rx, rh, rw] of towers) {
+          const x = bx0 + rx * W;
+          const bw = rw * W;
+          const bh = rh * H;
+          c.fillRect(x, H * 0.32 - bh * 0.5, bw, bh);
+          c.fillStyle = "#d9b76a";
+          c.fillRect(x + bw * 0.22, H * 0.32 - bh * 0.36, bw * 0.16, bh * 0.08);
+          c.fillRect(x + bw * 0.58, H * 0.32 - bh * 0.24, bw * 0.16, bh * 0.08);
+          c.fillStyle = "#2d4066";
+        }
+      }
+
+      // 3. Repeating Thai Shophouses (Midground Parallax)
+      const unitW = Math.max(460, W * 0.34);
+      const midSpeed = isWalking ? 115 : 0;
+      const scrollX = (t * midSpeed) % unitW;
+      const bTop = H * 0.14;
+      const bFloor = H * 0.87;
+      const bH = bFloor - bTop;
+      const count = Math.ceil(W / unitW) + 2;
+
+      for (let i = -1; i < count; i++) {
+        const ux = i * unitW - scrollX;
+        // Concrete Facade
+        c.fillStyle = bldgColor;
+        c.fillRect(ux, bTop, unitW - 4, bH);
+        c.fillStyle = "#394d72";
+        c.fillRect(ux + unitW - 10, bTop, 10, bH);
+
+        // Roof Trim & Awning Band
+        c.fillStyle = "#5c75a1";
+        c.fillRect(ux, bTop, unitW - 4, 24);
+        c.fillStyle = "#324466";
+        c.fillRect(ux, bTop + bH * 0.42, unitW - 4, 20);
+
+        // Upstairs Window
+        const winW = unitW * 0.54;
+        const winH = bH * 0.20;
+        const winX = ux + (unitW - winW) * 0.5;
+        const winY = bTop + bH * 0.10;
+        c.fillStyle = "#c8d4e6";
+        c.fillRect(winX - 8, winY - 8, winW + 16, winH + 16);
+        const isLit = ((i + 10) % 3 === 2);
+        c.fillStyle = isLit ? litColor : "#1b2438";
+        c.fillRect(winX, winY, winW, winH);
+        if (isLit) {
+          c.fillStyle = "rgba(255,244,200,0.28)";
+          c.fillRect(winX + winW * 0.52, winY, winW * 0.48, winH);
+        }
+        c.strokeStyle = "#3b4c6b";
+        c.lineWidth = 4;
+        c.beginPath();
+        c.moveTo(winX + winW * 0.5, winY);
+        c.lineTo(winX + winW * 0.5, winY + winH);
+        c.stroke();
+
+        // Downstairs Metal Shutter Door
+        const doorW = unitW * 0.72;
+        const doorH = bH * 0.46;
+        const doorX = ux + (unitW - doorW) * 0.5;
+        const doorY = bFloor - doorH;
+        c.fillStyle = "#7a8aa8";
+        c.fillRect(doorX, doorY, doorW, doorH);
+        c.strokeStyle = "rgba(38,52,78,0.45)";
+        c.lineWidth = 2;
+        for (let sy = doorY + 14; sy < bFloor; sy += 16) {
+          c.beginPath();
+          c.moveTo(doorX, sy);
+          c.lineTo(doorX + doorW, sy);
+          c.stroke();
+        }
+
+        // Thai Rental Sign ("ให้เช่า") on alternating shophouses
+        if (((i + 10) % 3) === 0) {
+          const sw = Math.min(220, doorW * 0.56);
+          const sh = 82;
+          const sx = doorX + doorW * 0.16;
+          const sy = doorY + doorH * 0.24;
+          c.fillStyle = "#f2e5cb";
+          roundRectPath(c, sx, sy, sw, sh, 8);
+          c.fill();
+          c.strokeStyle = "#a8332b";
+          c.lineWidth = 5;
+          c.stroke();
+          c.fillStyle = "#b5332a";
+          c.font = `bold ${Math.round(sh * 0.48)}px "Leelawadee UI", "Tahoma", sans-serif`;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText(signText, sx + sw / 2, sy + sh / 2 + 2);
+        }
+      }
+
+      // 4. Sidewalk & Street Ground
+      c.fillStyle = "#26334c";
+      c.fillRect(0, bFloor, W, H - bFloor);
+      c.fillStyle = "#3a4c6e";
+      c.fillRect(0, bFloor, W, 14);
+    }
+
+    function drawNightShophouseForeground(c, W, H, t, isWalking) {
+      // Foreground utility pole & glowing translucent streetlight cone
+      const poleCycle = W * 1.1;
+      const poleX = isWalking
+        ? (W * 0.28 + ((poleCycle - (t * 145) % poleCycle) % poleCycle) * 0.0) // anchor near hero for dramatic spotlight
+        : W * 0.24;
+      const lampX = W * 0.42;
+
+      // Streetlight Cone Overlay (matches Image 3)
+      c.save();
+      const coneGrad = c.createLinearGradient(lampX, 0, lampX, H);
+      coneGrad.addColorStop(0, "rgba(235, 232, 200, 0.34)");
+      coneGrad.addColorStop(0.65, "rgba(215, 224, 245, 0.14)");
+      coneGrad.addColorStop(1, "rgba(200, 215, 240, 0.04)");
+      c.fillStyle = coneGrad;
+      c.beginPath();
+      c.moveTo(lampX - W * 0.06, 0);
+      c.lineTo(lampX + W * 0.06, 0);
+      c.lineTo(lampX + W * 0.27, H);
+      c.lineTo(lampX - W * 0.27, H);
+      c.closePath();
+      c.fill();
+      c.restore();
+
+      // Dark foreground pole silhouette
+      c.fillStyle = "#162038";
+      c.fillRect(poleX - 18, 0, 36, H);
+    }
+
+    function drawThaiKitchen(c, W, H, t) {
+      const pal = state.scene.palette || {};
+      const wallTop = pal.wall_top || "#e5ce96";
+      const tileA = pal.tile_a || "#82afa0";
+      const tileB = pal.tile_b || "#729d8e";
+      const counterCol = pal.counter || "#7c8184";
+      const monthName = pal.calendar_month || "มกราคม";
+
+      const tileTop = H * 0.16;
+      const floorY = H * 0.77;
+
+      // 1. Upper Cream Wall
+      c.fillStyle = wallTop;
+      c.fillRect(0, 0, W, tileTop);
+
+      // 2. Mosaic Ceramic Wall Tiles
+      const tileSize = Math.max(54, Math.round(Math.min(W, H) * 0.072));
+      for (let row = 0; row * tileSize < (floorY - tileTop); row++) {
+        for (let col = 0; col * tileSize < W; col++) {
+          const hash = (row * 31 + col * 17) % 11;
+          let colFill = (row + col) % 2 === 0 ? tileA : tileB;
+          if (hash === 2) colFill = "#dfe4c5";
+          else if (hash === 7) colFill = "#95beb0";
+          c.fillStyle = colFill;
+          c.fillRect(col * tileSize, tileTop + row * tileSize, tileSize - 2, tileSize - 2);
+        }
+      }
+
+      // 3. Top Wooden Shelf with Condiment Bottles & Boxes
+      const shelfY = tileTop - 16;
+      const shelfW = W * 0.76;
+      c.fillStyle = "#8f6745";
+      c.fillRect(0, shelfY, shelfW, 16);
+
+      const itemSpacing = Math.max(54, shelfW / 18);
+      for (let i = 0; i < 16; i++) {
+        const ix = 22 + i * itemSpacing;
+        if (ix + 40 > shelfW) break;
+        if (i === 0) {
+          // Spice jar
+          c.fillStyle = "#d9a441";
+          roundRectPath(c, ix, shelfY - 68, 46, 68, 8);
+          c.fill();
+          c.fillStyle = "#6e4b2c";
+          c.fillRect(ix + 4, shelfY - 76, 38, 12);
+        } else if (i >= 1 && i <= 3) {
+          // Purple seasoning boxes
+          c.fillStyle = "#8a5a75";
+          c.fillRect(ix, shelfY - 74, 42, 74);
+          c.fillStyle = "#f2e6d8";
+          c.fillRect(ix + 6, shelfY - 56, 30, 32);
+        } else if (i >= 4 && i <= 6) {
+          // Red/blue sauce bottles
+          c.fillStyle = "#48688a";
+          roundRectPath(c, ix + 6, shelfY - 64, 30, 64, 8);
+          c.fill();
+          c.fillStyle = "#c94638";
+          c.fillRect(ix + 12, shelfY - 82, 18, 22);
+          c.fillStyle = "#f3ebd9";
+          c.fillRect(ix + 8, shelfY - 42, 26, 20);
+        } else if (i >= 7 && i <= 11) {
+          // Blue/red packets
+          c.fillStyle = i < 10 ? "#65849c" : "#a34f57";
+          c.fillRect(ix, shelfY - 76, 42, 76);
+          c.fillStyle = "#edf2f7";
+          c.fillRect(ix + 6, shelfY - 56, 30, 34);
+        } else {
+          // Tall containers
+          c.fillStyle = i === 15 ? "#7ba359" : "#78496c";
+          roundRectPath(c, ix, shelfY - 84, 40, 84, 6);
+          c.fill();
+          c.fillStyle = "#e8cf68";
+          c.fillRect(ix + 6, shelfY - 62, 28, 36);
+        }
+      }
+
+      // 4. Wall Calendar (Top Right)
+      const calW = Math.min(130, W * 0.11);
+      const calH = calW * 1.1;
+      const calX = W - calW - W * 0.04;
+      const calY = H * 0.02;
+      c.fillStyle = "#f7f3e8";
+      c.fillRect(calX, calY, calW, calH);
+      c.strokeStyle = "#b8b09c";
+      c.lineWidth = 2;
+      c.strokeRect(calX, calY, calW, calH);
+      c.fillStyle = "#8a322b";
+      c.font = `bold ${Math.round(calW * 0.16)}px "Leelawadee UI", sans-serif`;
+      c.textAlign = "center";
+      c.fillText(monthName, calX + calW / 2, calY + calH * 0.22);
+      c.fillStyle = "#333";
+      c.font = `${Math.round(calW * 0.11)}px sans-serif`;
+      for (let d = 1; d <= 20; d++) {
+        const r = Math.floor((d - 1) / 5);
+        const cc = (d - 1) % 5;
+        c.fillText(String(d), calX + 16 + cc * (calW * 0.18), calY + calH * 0.42 + r * (calH * 0.14));
+      }
+
+      // 5. Concrete Kitchen Counter
+      const cntX = W * 0.17;
+      const cntW = W * 0.68;
+      const cntTop = H * 0.45;
+      const cntH = H * 0.46;
+
+      // Boiling Soup Pot with animated steam!
+      const potX = cntX + cntW * 0.08;
+      const potY = cntTop - H * 0.18;
+      const potW = cntW * 0.26;
+      const potH = H * 0.20;
+
+      // Rising Steam Puffs
+      c.save();
+      for (let s = 0; s < 9; s++) {
+        const phase = (t * 0.55 + s * 0.17) % 1;
+        const sx = potX + potW * (0.18 + ((s * 0.23) % 0.68)) + Math.sin(t * 2 + s) * 16;
+        const sy = potY - phase * H * 0.16;
+        const sr = (18 + phase * 32) * (W / 1920 + 0.35);
+        c.fillStyle = `rgba(247, 245, 238, ${(1 - phase) * 0.72})`;
+        c.beginPath();
+        c.arc(sx, sy, sr, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
+
+      // Pot Body + Handle
+      c.strokeStyle = "#8a8f91";
+      c.lineWidth = 14;
+      c.beginPath();
+      c.arc(potX, potY + potH * 0.4, 34, Math.PI * 0.5, Math.PI * 1.5);
+      c.stroke();
+      c.fillStyle = "#b8bcbd";
+      c.fillRect(potX, potY, potW, potH);
+      c.fillStyle = "#9da3a6";
+      c.fillRect(potX - 8, potY - 8, potW + 16, 12);
+
+      // Dish Drying Rack Rings
+      const rackX = cntX + cntW * 0.64;
+      c.strokeStyle = "#ede3d1";
+      c.lineWidth = 8;
+      for (let r = 0; r < 5; r++) {
+        c.beginPath();
+        c.ellipse(rackX + r * 36, cntTop - 48, 22, 54, 0, 0, Math.PI * 2);
+        c.stroke();
+      }
+
+      // Stacked Bowls & Hanging Towel (Right)
+      const bowlX = cntX + cntW * 0.92;
+      for (let b = 0; b < 6; b++) {
+        c.fillStyle = b % 2 === 0 ? "#66828a" : "#567078";
+        c.beginPath();
+        c.ellipse(bowlX, cntTop - 12 - b * 16, 36, 14, 0, 0, Math.PI);
+        c.fill();
+      }
+      const twX = bowlX - 50;
+      const twY = H * 0.06;
+      c.fillStyle = "#628b91";
+      roundRectPath(c, twX, twY, 110, 210, 12);
+      c.fill();
+      c.fillStyle = "rgba(255,255,255,0.22)";
+      c.fillRect(twX, twY + 160, 110, 14);
+
+      // Counter Surface & Front Panel
+      c.fillStyle = "#a3a7a8";
+      c.fillRect(cntX, cntTop, cntW, 24);
+      c.fillStyle = counterCol;
+      c.fillRect(cntX, cntTop + 24, cntW, cntH - 24);
+      c.strokeStyle = "#5c6163";
+      c.lineWidth = 5;
+      c.strokeRect(cntX + 12, cntTop + 34, cntW - 24, cntH - 46);
+
+      // 6. Tiled Brown Floor
+      c.fillStyle = "#8a5c44";
+      c.fillRect(0, floorY, W, H - floorY);
+      c.strokeStyle = "rgba(60,36,24,0.4)";
+      c.lineWidth = 2;
+      for (let fy = floorY; fy < H; fy += 48) {
+        c.beginPath(); c.moveTo(0, fy); c.lineTo(W, fy); c.stroke();
+      }
+      for (let fx = 0; fx < W; fx += 96) {
+        c.beginPath(); c.moveTo(fx, floorY); c.lineTo(fx - 26, H); c.stroke();
+      }
+    }
+
+    function drawWaveLayer(c, W, H, baseY, amp, wavelength, speed, fillCol, t, showCrests) {
+      c.save();
+      c.beginPath();
+      c.moveTo(0, H);
+      for (let x = 0; x <= W + 20; x += 18) {
+        const y = baseY + Math.sin((x + t * speed) / wavelength) * amp;
+        c.lineTo(x, y);
+      }
+      c.lineTo(W, H);
+      c.closePath();
+      c.fillStyle = fillCol;
+      c.fill();
+      c.strokeStyle = "#1c2538";
+      c.lineWidth = 4;
+      c.stroke();
+
+      if (showCrests) {
+        c.strokeStyle = "#dbe7f5";
+        c.lineWidth = 6;
+        c.lineCap = "round";
+        for (let x = -40; x <= W + 60; x += wavelength * Math.PI * 2) {
+          const cx = x - ((t * speed) % (wavelength * Math.PI * 2));
+          const cy = baseY - amp;
+          c.beginPath();
+          c.arc(cx + wavelength * Math.PI * 0.5, cy + 16, 16, Math.PI * 1.15, Math.PI * 1.85);
+          c.stroke();
+        }
+      }
+      c.restore();
+    }
+
+    function drawStormySea(c, W, H, t) {
+      const pal = state.scene.palette || {};
+      const skyTop = pal.sky_top || "#2f2447";
+      const skyBot = pal.sky_bottom || "#4b3b6b";
+      const seaBack = pal.sea_back || "#415475";
+      const seaFront = pal.sea_front || "#526a8f";
+      const boatName = state.boat_name || pal.boat_name || "ทะเลทอง";
+
+      // 1. Stormy Sky
+      const grad = c.createLinearGradient(0, 0, 0, H * 0.65);
+      grad.addColorStop(0, skyTop);
+      grad.addColorStop(1, skyBot);
+      c.fillStyle = grad;
+      c.fillRect(0, 0, W, H);
+
+      // 2. Dark Rolling Storm Clouds at Top
+      c.fillStyle = "#241d38";
+      for (let i = -1; i < 6; i++) {
+        const cx = ((i * W * 0.28 + t * 24) % (W * 1.4)) - W * 0.2;
+        c.beginPath();
+        c.ellipse(cx, H * 0.02, W * 0.19, H * 0.09, 0, 0, Math.PI * 2);
+        c.fill();
+      }
+
+      // 3. Back Wave Layer
+      const waveY1 = H * 0.63;
+      drawWaveLayer(c, W, H, waveY1, 22, 68, 70, seaBack, t, false);
+
+      // 4. Rocking Boat ("ทะเลทอง")
+      const boatX = W * 0.58;
+      const boatBobY = waveY1 - 24 + Math.sin(t * 2.4) * 18;
+      const boatAngle = -0.11 + Math.sin(t * 1.9 + 0.6) * 0.085;
+      const boatScale = Math.min(W, H) / 1080 * 1.12;
+
+      c.save();
+      c.translate(boatX, boatBobY);
+      c.rotate(boatAngle);
+      c.scale(boatScale, boatScale);
+
+      // Antenna / Mast & Blinking Red Light
+      c.strokeStyle = "#e8edf5";
+      c.lineWidth = 6;
+      c.beginPath();
+      c.moveTo(10, -170); c.lineTo(10, -230);
+      c.moveTo(-16, -210); c.lineTo(36, -210);
+      c.stroke();
+      c.fillStyle = (Math.floor(t * 3) % 2 === 0) ? "#ef4444" : "#7f1d1d";
+      c.beginPath();
+      c.arc(10, -236, 8, 0, Math.PI * 2);
+      c.fill();
+
+      // Upper Bridge Cabin
+      c.fillStyle = "#f2f5fa";
+      c.strokeStyle = "#1f293d";
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(-120, -110);
+      c.lineTo(-92, -168);
+      c.lineTo(105, -168);
+      c.lineTo(132, -110);
+      c.closePath();
+      c.fill(); c.stroke();
+
+      // Bridge Windows
+      c.fillStyle = "#486b8a";
+      c.fillRect(-78, -154, 72, 34);
+      c.fillRect(6, -154, 86, 34);
+
+      // Main Deck Cabin
+      c.fillStyle = "#f5f7fb";
+      roundRectPath(c, -210, -110, 390, 74, 14);
+      c.fill(); c.stroke();
+
+      // Cabin Windows
+      for (let w = 0; w < 5; w++) {
+        c.fillStyle = "#4f7291";
+        roundRectPath(c, -175 + w * 68, -94, 50, 38, 8);
+        c.fill(); c.stroke();
+      }
+
+      // Deck Railing
+      c.strokeStyle = "#cbd5e1";
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(-265, -56); c.lineTo(245, -56);
+      c.moveTo(-265, -36); c.lineTo(245, -36);
+      for (let rx = -255; rx <= 235; rx += 22) {
+        c.moveTo(rx, -56); c.lineTo(rx, -20);
+      }
+      c.stroke();
+
+      // Hanging Lifebuoy on Cabin
+      c.beginPath();
+      c.arc(-190, -72, 18, 0, Math.PI * 2);
+      c.strokeStyle = "#ffffff";
+      c.lineWidth = 8;
+      c.stroke();
+      c.beginPath();
+      c.arc(-190, -72, 18, -0.4, 0.5);
+      c.strokeStyle = "#dc2626";
+      c.lineWidth = 8;
+      c.stroke();
+
+      // Boat Hull
+      c.fillStyle = "#f8fafc";
+      c.strokeStyle = "#1f293d";
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(-285, -24);
+      c.lineTo(285, -24);
+      c.lineTo(225, 86);
+      c.lineTo(-225, 86);
+      c.closePath();
+      c.fill(); c.stroke();
+
+      // Hull Blue & Red Stripes
+      c.fillStyle = "#1d4ed8";
+      c.fillRect(-272, -2, 536, 10);
+      c.fillStyle = "#dc2626";
+      c.fillRect(-265, 14, 520, 7);
+
+      // Thai Boat Name ("ทะเลทอง")
+      c.fillStyle = "#1d4ed8";
+      c.font = 'bold 26px "Leelawadee UI", "Tahoma", sans-serif';
+      c.textAlign = "right";
+      c.fillText(boatName, 232, -8);
+
+      // Portholes
+      for (let p = 0; p < 7; p++) {
+        c.fillStyle = "#52718f";
+        c.beginPath();
+        c.arc(-195 + p * 64, 46, 11, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = "#1e293b";
+        c.lineWidth = 3;
+        c.stroke();
+      }
+      c.restore();
+
+      // 5. Middle & Front Wave Layers
+      drawWaveLayer(c, W, H, H * 0.76, 18, 52, -95, seaFront, t, true);
+
+      // Floating Debris (Suitcase, Lifebuoy, Plank, Bottle) matching Image 1
+      const debris = [
+        { type: "bag", x: W * 0.16, y: H * 0.87, ph: 0.2 },
+        { type: "buoy", x: W * 0.36, y: H * 0.90, ph: 1.5 },
+        { type: "plank", x: W * 0.65, y: H * 0.91, ph: 2.6 },
+        { type: "bottle", x: W * 0.80, y: H * 0.86, ph: 4.1 },
+      ];
+      for (const d of debris) {
+        c.save();
+        const dy = Math.sin(t * 2.6 + d.ph) * 10;
+        const ang = Math.sin(t * 1.7 + d.ph) * 0.18;
+        c.translate(d.x, d.y + dy);
+        c.rotate(ang);
+        if (d.type === "bag") {
+          c.fillStyle = "#be2b4d";
+          roundRectPath(c, -42, -30, 84, 60, 8);
+          c.fill();
+          c.strokeStyle = "#f3d8de";
+          c.lineWidth = 4;
+          c.beginPath();
+          c.moveTo(-42, 0); c.lineTo(42, 0);
+          c.moveTo(0, -30); c.lineTo(0, 30);
+          c.stroke();
+        } else if (d.type === "buoy") {
+          c.lineWidth = 14;
+          c.strokeStyle = "#f8fafc";
+          c.beginPath(); c.arc(0, 0, 28, 0, Math.PI * 2); c.stroke();
+          c.strokeStyle = "#dc2626";
+          for (let q = 0; q < 4; q++) {
+            c.beginPath();
+            c.arc(0, 0, 28, q * Math.PI * 0.5 - 0.25, q * Math.PI * 0.5 + 0.25);
+            c.stroke();
+          }
+        } else if (d.type === "plank") {
+          c.fillStyle = "#9c6d49";
+          roundRectPath(c, -64, -13, 128, 26, 4);
+          c.fill();
+          c.fillStyle = "#4d3523";
+          c.beginPath(); c.arc(-48, 0, 3, 0, Math.PI * 2); c.arc(48, 0, 3, 0, Math.PI * 2); c.fill();
+        } else if (d.type === "bottle") {
+          c.fillStyle = "#a3c99c";
+          roundRectPath(c, -14, -20, 28, 44, 6);
+          c.fill();
+          c.fillStyle = "#7ea878";
+          c.fillRect(-6, -34, 12, 16);
+        }
+        c.restore();
+      }
+      drawWaveLayer(c, W, H, H * 0.97, 14, 46, 85, "#425678", t, true);
+    }
+
+    function drawArenaStage(c, W, H, t) {
+      const pal = state.scene.palette || {};
+      c.fillStyle = pal.bg_dark || "#181421";
+      c.fillRect(0, 0, W, H);
+
+      // 1. Stadium Bleachers + Animated Crowd Silhouettes
+      const rows = 9;
+      const crowdTop = H * 0.13;
+      const crowdBottom = H * 0.55;
+      const rowH = (crowdBottom - crowdTop) / rows;
+      const crowdColors = ["#523b3b", "#3d4659", "#5c4e36", "#423a54", "#613e38", "#3d544f"];
+
+      for (let r = 0; r < rows; r++) {
+        const y = crowdTop + r * rowH;
+        c.fillStyle = r % 2 === 0 ? "#1f1a29" : "#252030";
+        c.fillRect(0, y, W, rowH);
+        const step = 30;
+        for (let x = 12; x < W; x += step) {
+          const idx = (r * 37 + x) % crowdColors.length;
+          const bob = Math.sin(t * 4 + (r + x) * 0.15) * 2.2;
+          c.fillStyle = crowdColors[idx];
+          c.beginPath();
+          c.arc(x, y + rowH * 0.45 + bob, 9, 0, Math.PI * 2);
+          c.fill();
+          c.fillRect(x - 10, y + rowH * 0.56 + bob, 20, rowH * 0.44);
+        }
+        // Occasional bright cheering banners
+        if (r === 2 || r === 5) {
+          c.fillStyle = r === 2 ? "#c93b2b" : "#d9b44a";
+          c.fillRect(W * (0.24 + r * 0.08), y + 10, 44, 16);
+          c.fillRect(W * (0.64 - r * 0.04), y + 12, 44, 16);
+        }
+      }
+
+      // 2. Arena Floor + Perspective Golden Ring
+      const floorY = H * 0.55;
+      const floorGrad = c.createLinearGradient(0, floorY, 0, H);
+      floorGrad.addColorStop(0, "#2d2a36");
+      floorGrad.addColorStop(0.75, "#23202b");
+      floorGrad.addColorStop(1, "#12101a");
+      c.fillStyle = floorGrad;
+      c.fillRect(0, floorY, W, H - floorY);
+
+      c.strokeStyle = pal.ring_gold || "#c2a559";
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(0, floorY + 2); c.lineTo(W, floorY + 2);
+      c.stroke();
+
+      c.save();
+      c.strokeStyle = "rgba(194, 165, 89, 0.52)";
+      c.lineWidth = 4;
+      c.beginPath();
+      c.ellipse(W * 0.5, H * 0.70, W * 0.42, H * 0.14, 0, 0, Math.PI * 2);
+      c.stroke();
+      c.beginPath();
+      c.ellipse(W * 0.5, H * 0.70, W * 0.34, H * 0.105, 0, 0, Math.PI * 2);
+      c.stroke();
+
+      // Bottom glowing purple-gold separator
+      c.strokeStyle = "#8b5cf6";
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(0, H * 0.87); c.lineTo(W, H * 0.87);
+      c.stroke();
+      c.restore();
+    }
+
+    function drawArenaHud(c, W, H, t) {
+      const hud = state.hud || {};
+      const leftName = hud.left_name || (state.actors[0]?.name) || "ตัวละครหลัก";
+      const rightName = hud.right_name || (state.actors[1]?.name) || "คู่ต่อสู้";
+      const leftHp = typeof hud.left_hp === "number" ? hud.left_hp : 0.85;
+      const rightHp = typeof hud.right_hp === "number" ? hud.right_hp : 0.18;
+      const roundText = hud.round_label || (state.scene.palette?.round_label) || "ยก 2";
+
+      const pad = W * 0.03;
+      const barW = W * 0.36;
+      const barH = Math.max(20, H * 0.024);
+      const y = H * 0.028;
+
+      // Left HP Bar
+      c.fillStyle = "rgba(15, 23, 42, 0.8)";
+      c.fillRect(pad, y, barW, barH);
+      c.fillStyle = "#5eead4";
+      c.fillRect(pad + 3, y + 3, (barW - 6) * Math.max(0.04, leftHp), barH - 6);
+      c.strokeStyle = "#cbd5e1";
+      c.lineWidth = 2;
+      c.strokeRect(pad, y, barW, barH);
+
+      c.fillStyle = "#f8fafc";
+      c.font = `bold ${Math.round(barH * 1.1)}px "Leelawadee UI", sans-serif`;
+      c.textAlign = "left";
+      c.fillText(leftName, pad, y + barH + 34);
+
+      // Right HP Bar
+      const rx = W - pad - barW;
+      c.fillStyle = "rgba(15, 23, 42, 0.8)";
+      c.fillRect(rx, y, barW, barH);
+      const rFill = (barW - 6) * Math.max(0.04, rightHp);
+      c.fillStyle = (rightHp < 0.25 && Math.floor(t * 5) % 2 === 0) ? "#ff6b6b" : "#dc2626";
+      c.fillRect(rx + barW - 3 - rFill, y + 3, rFill, barH - 6);
+      c.strokeStyle = "#cbd5e1";
+      c.strokeRect(rx, y, barW, barH);
+
+      c.fillStyle = "#f8fafc";
+      c.textAlign = "right";
+      c.fillText(rightName, W - pad, y + barH + 34);
+
+      // Center Round Badge
+      const bw = Math.max(120, W * 0.09);
+      const bh = barH * 1.9;
+      c.fillStyle = "#1e1b29";
+      roundRectPath(c, W / 2 - bw / 2, y - 4, bw, bh, 10);
+      c.fill();
+      c.strokeStyle = "#d9b45b";
+      c.lineWidth = 3;
+      c.stroke();
+      c.fillStyle = "#f8e4a8";
+      c.font = `bold ${Math.round(bh * 0.56)}px "Leelawadee UI", sans-serif`;
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.fillText(roundText, W / 2, y - 4 + bh / 2);
+      c.textBaseline = "alphabetic";
+    }
+
+    function drawStoryStudio(c, W, H, t) {
+      const pal = state.scene.palette || {};
+      const isPortrait = H > W;
+
+      // 1. Studio Wall Gradient
+      const grad = c.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, pal.wall_top || "#1b243b");
+      grad.addColorStop(1, pal.wall_bottom || "#2a3859");
+      c.fillStyle = grad;
+      c.fillRect(0, 0, W, H);
+
+      // Acoustic Wall Panels
+      c.fillStyle = "rgba(255,255,255,0.03)";
+      for (let x = 40; x < W; x += 140) {
+        c.fillRect(x, 0, 64, H * 0.78);
+      }
+
+      // Window (Left / Top-Left) showing soft night city
+      const winX = W * 0.05;
+      const winY = H * 0.10;
+      const winW = isPortrait ? W * 0.32 : W * 0.22;
+      const winH = isPortrait ? H * 0.18 : H * 0.36;
+      c.fillStyle = "#0f172a";
+      roundRectPath(c, winX, winY, winW, winH, 12);
+      c.fill();
+      c.strokeStyle = "#475569";
+      c.lineWidth = 6;
+      c.stroke();
+      // City lights inside window
+      c.fillStyle = "#1e293b";
+      c.fillRect(winX + 16, winY + winH * 0.45, winW * 0.25, winH * 0.53);
+      c.fillRect(winX + winW * 0.45, winY + winH * 0.32, winW * 0.32, winH * 0.66);
+      c.fillStyle = "#fbbf24";
+      for (let k = 0; k < 6; k++) {
+        c.fillRect(winX + 26 + (k % 2) * 20, winY + winH * 0.56 + Math.floor(k / 2) * 24, 10, 12);
+      }
+
+      // 2. Smart Monitor / Info Board (Right on 16:9, Top Center-Right on 9:16)
+      const boardX = isPortrait ? W * 0.10 : W * 0.46;
+      const boardY = isPortrait ? H * 0.10 : H * 0.11;
+      const boardW = isPortrait ? W * 0.80 : W * 0.48;
+      const boardH = isPortrait ? H * 0.27 : H * 0.50;
+
+      // Subtle screen glow
+      c.save();
+      c.shadowColor = pal.screen_glow || "#38bdf8";
+      c.shadowBlur = 28;
+      c.fillStyle = "#0f172a";
+      roundRectPath(c, boardX, boardY, boardW, boardH, 20);
+      c.fill();
+      c.restore();
+
+      c.strokeStyle = "#475569";
+      c.lineWidth = 8;
+      roundRectPath(c, boardX, boardY, boardW, boardH, 20);
+      c.stroke();
+
+      // Header bar inside screen
+      c.fillStyle = "#1e293b";
+      roundRectPath(c, boardX + 6, boardY + 6, boardW - 12, 54, 14);
+      c.fill();
+
+      const card = state.info_card;
+      const boardTitle = (card && card.title) || pal.board_title || "สรุปประเด็นสำคัญ";
+      c.fillStyle = "#38bdf8";
+      c.font = `bold ${Math.round(boardW * 0.036)}px "Leelawadee UI", sans-serif`;
+      c.textAlign = "left";
+      c.textBaseline = "middle";
+      c.fillText(boardTitle, boardX + 28, boardY + 34);
+
+      // Optional Hybrid Prop PNG inside board, or bullet summary from web info
+      const propImg = loadedImages["prop_img"];
+      if (propImg) {
+        const pad = 24;
+        const availW = boardW - pad * 2;
+        const availH = boardH - 76 - pad;
+        const scale = Math.min(availW / propImg.width, availH / propImg.height);
+        const dw = propImg.width * scale;
+        const dh = propImg.height * scale;
+        c.drawImage(propImg, boardX + pad + (availW - dw) / 2, boardY + 68 + (availH - dh) / 2, dw, dh);
+      } else {
+        const bullets = (card && Array.isArray(card.bullets) && card.bullets.length > 0)
+          ? card.bullets
+          : ["รวบรวมข้อมูลจริงจากแหล่งข่าวออนไลน์", "สรุปประเด็นเข้าใจง่ายผ่านตัวละครหลัก"];
+        const fontSize = Math.max(22, Math.round(boardW * 0.032));
+        c.font = `600 ${fontSize}px "Leelawadee UI", sans-serif`;
+        let cy = boardY + 102;
+        for (let bi = 0; bi < bullets.length; bi++) {
+          const reveal = easeOutBack((t - bi * 0.65) / 0.45);
+          if (reveal <= 0) continue;
+          c.save();
+          c.globalAlpha = Math.min(1, reveal);
+          c.fillStyle = "#f59e0b";
+          c.beginPath();
+          c.arc(boardX + 36, cy - 4, 7, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = "#f1f5f9";
+          const lines = wrapTextLines(c, bullets[bi], boardW - 86);
+          for (const ln of lines.slice(0, 2)) {
+            c.fillText(ln, boardX + 56, cy);
+            cy += fontSize * 1.38;
+          }
+          cy += 14;
+          c.restore();
+        }
+      }
+      c.textBaseline = "alphabetic";
+    }
+
+    function drawStoryStudioDeskForeground(c, W, H, t) {
+      const deskY = H * 0.77;
+      c.fillStyle = "#6b4d38";
+      c.fillRect(0, deskY, W, 24);
+      c.fillStyle = "#4d3627";
+      c.fillRect(0, deskY + 24, W, H - deskY - 24);
+
+      // Condenser Microphone on Desk
+      const micX = W * 0.38;
+      c.strokeStyle = "#1e293b";
+      c.lineWidth = 8;
+      c.beginPath();
+      c.moveTo(micX - 40, deskY + 6);
+      c.lineTo(micX - 10, deskY - 95);
+      c.lineTo(micX + 26, deskY - 125);
+      c.stroke();
+      c.fillStyle = "#334155";
+      roundRectPath(c, micX + 12, deskY - 150, 34, 52, 16);
+      c.fill();
+      c.fillStyle = "#38bdf8";
+      c.beginPath();
+      c.arc(micX + 29, deskY - 110, 4, 0, Math.PI * 2);
+      c.fill();
+
+      // Steaming Coffee Mug on Desk
+      const mugX = W * 0.76;
+      c.fillStyle = "#f1f5f9";
+      roundRectPath(c, mugX, deskY - 52, 44, 52, 6);
+      c.fill();
+      c.strokeStyle = "#f1f5f9";
+      c.lineWidth = 6;
+      c.beginPath();
+      c.arc(mugX + 44, deskY - 26, 14, -Math.PI * 0.5, Math.PI * 0.5);
+      c.stroke();
+      // Tiny steam wisps
+      for (let s = 0; s < 3; s++) {
+        const ph = (t * 0.6 + s * 0.33) % 1;
+        c.fillStyle = `rgba(255,255,255,${(1 - ph) * 0.4})`;
+        c.beginPath();
+        c.arc(mugX + 14 + s * 8 + Math.sin(t * 3 + s) * 6, deskY - 58 - ph * 42, 6 + ph * 8, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    // =========================================================================
+    // RIGGED 2D PAPER-CUTOUT CHARACTER ENGINE (VECTOR + HYBRID PNG STICKER)
+    // =========================================================================
+
+    function drawVectorCharacterToOffscreen(c, actor, t, audioLevel) {
+      c.clearRect(0, 0, 560, 820);
+      const app = actor.appearance || {};
+      const skin = app.skin_color || "#f3c7a2";
+      const hair = app.hair_color || "#1c1c24";
+      const hairStyle = app.hair_style || "spiky";
+      const outfit = app.outfit_type || "hoodie";
+      const topCol = app.top_color || "#e56a1f";
+      const accCol = app.accent_color || "#c95314";
+      const botCol = app.bottom_color || "#3d4c63";
+      const shoeCol = app.shoe_color || "#272d38";
+
+      const action = actor.action || "talk";
+      const expr = actor.expression || "neutral";
+      const isSpeaking = actor.speaking !== false;
+      const mouthAmt = isSpeaking ? Math.min(1, Math.max(0, audioLevel)) : 0;
+
+      const cx = 280;
+      const walkCycle = action === "walk" ? t * 7.2 : t * 2.2;
+      const bobY = action === "walk"
+        ? Math.abs(Math.sin(walkCycle)) * -14
+        : Math.sin(t * 2.6) * 4;
+
+      const legSwing = action === "walk" ? Math.sin(walkCycle) * 0.42 : 0;
+      const armSwing = action === "walk" ? -Math.sin(walkCycle) * 0.45 : Math.sin(t * 3.1) * 0.08;
+
+      c.save();
+      c.translate(cx, 440 + bobY);
+
+      if (action === "knocked_down") {
+        c.translate(0, 210);
+        c.rotate(-Math.PI / 2);
+      }
+
+      const lineCol = "#261d1c";
+      c.lineJoin = "round";
+      c.lineCap = "round";
+
+      // --- LEGS ---
+      function drawLeg(ox, angle) {
+        c.save();
+        c.translate(ox, 118);
+        c.rotate(angle);
+        c.fillStyle = botCol;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 5;
+        roundRectPath(c, -22, 0, 44, 178, 18);
+        c.fill(); c.stroke();
+        // Shoe
+        c.fillStyle = shoeCol;
+        roundRectPath(c, -22, 166, 60, 28, 12);
+        c.fill(); c.stroke();
+        c.restore();
+      }
+      drawLeg(-28, legSwing);
+      drawLeg(28, -legSwing);
+
+      // --- BACK ARM ---
+      c.save();
+      c.translate(-64, -38);
+      let backArmAng = 0.18 + armSwing;
+      if (action === "shocked") backArmAng = -2.2 + Math.sin(t * 14) * 0.12;
+      else if (action === "point_board") backArmAng = 0.2;
+      else if (action === "knocked_down") backArmAng = -2.7;
+      c.rotate(backArmAng);
+      c.fillStyle = topCol;
+      c.strokeStyle = lineCol;
+      c.lineWidth = 5;
+      roundRectPath(c, -20, 0, 40, 118, 18);
+      c.fill(); c.stroke();
+      c.fillStyle = skin;
+      c.beginPath(); c.arc(0, 128, 20, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.restore();
+
+      // --- TORSO & OUTFIT ---
+      c.save();
+      const torsoLean = action === "walk" ? 0.06 : (mouthAmt * 0.03);
+      c.rotate(torsoLean);
+      c.fillStyle = topCol;
+      c.strokeStyle = lineCol;
+      c.lineWidth = 5;
+      roundRectPath(c, -74, -56, 148, 188, 36);
+      c.fill(); c.stroke();
+
+      if (outfit === "hoodie") {
+        // Hood collar behind neck
+        c.fillStyle = accCol;
+        c.beginPath();
+        c.ellipse(-28, -46, 46, 28, -0.35, 0, Math.PI * 2);
+        c.fill(); c.stroke();
+        // Front Kangaroo Pocket
+        c.fillStyle = accCol;
+        roundRectPath(c, -46, 52, 92, 54, 14);
+        c.fill(); c.stroke();
+        // Drawstrings
+        c.strokeStyle = "#f8fafc";
+        c.lineWidth = 4;
+        c.beginPath();
+        c.moveTo(-12, -32); c.lineTo(-16, 18);
+        c.moveTo(16, -32); c.lineTo(14, 14);
+        c.stroke();
+      } else if (outfit === "apron") {
+        // Cream Apron over shirt (Grandma style - Image 2)
+        c.fillStyle = accCol;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 4;
+        roundRectPath(c, -52, -26, 104, 152, 12);
+        c.fill(); c.stroke();
+        // Apron straps
+        c.beginPath();
+        c.moveTo(-36, -54); c.lineTo(-36, -24);
+        c.moveTo(36, -54); c.lineTo(36, -24);
+        c.stroke();
+        // Apron center pocket
+        roundRectPath(c, -28, 46, 56, 44, 6);
+        c.fill(); c.stroke();
+      } else if (outfit === "suit_tie" || outfit === "jacket") {
+        // White dress shirt + lapel + red/accent necktie
+        c.fillStyle = "#f8fafc";
+        c.beginPath();
+        c.moveTo(-24, -52); c.lineTo(24, -52); c.lineTo(14, 128); c.lineTo(-14, 128);
+        c.closePath(); c.fill();
+        if (outfit === "suit_tie") {
+          c.fillStyle = accCol;
+          c.beginPath();
+          c.moveTo(-7, -46); c.lineTo(7, -46); c.lineTo(12, 56); c.lineTo(0, 74); c.lineTo(-12, 56);
+          c.closePath(); c.fill();
+        }
+        c.fillStyle = "#1e293b";
+        c.beginPath(); c.moveTo(-24, -52); c.lineTo(-48, 8); c.lineTo(-18, 34); c.closePath(); c.fill();
+        c.beginPath(); c.moveTo(24, -52); c.lineTo(48, 8); c.lineTo(18, 34); c.closePath(); c.fill();
+      } else if (outfit === "plaid_sash") {
+        // Thai uncle plaid lines + diagonal red Pha Khao Ma sash across shoulder!
+        c.strokeStyle = "rgba(255,255,255,0.22)";
+        c.lineWidth = 3;
+        for (let px = -56; px <= 56; px += 22) {
+          c.beginPath(); c.moveTo(px, -50); c.lineTo(px, 126); c.stroke();
+        }
+        for (let py = -36; py <= 110; py += 26) {
+          c.beginPath(); c.moveTo(-70, py); c.lineTo(70, py); c.stroke();
+        }
+        // Diagonal Pha Khao Ma cloth sash
+        c.save();
+        c.fillStyle = accCol;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 4;
+        c.beginPath();
+        c.moveTo(-64, -52); c.lineTo(-24, -52); c.lineTo(66, 122); c.lineTo(24, 126);
+        c.closePath(); c.fill(); c.stroke();
+        c.strokeStyle = "#fef3c7";
+        c.lineWidth = 3;
+        c.beginPath(); c.moveTo(-44, -50); c.lineTo(44, 122); c.stroke();
+        c.restore();
+      } else if (outfit === "lab_coat") {
+        // Doctor white lab coat + blue inner shirt + medical stethoscope
+        c.fillStyle = accCol;
+        c.fillRect(-26, -52, 52, 178);
+        c.strokeStyle = "#cbd5e1";
+        c.lineWidth = 4;
+        c.beginPath(); c.moveTo(-26, -52); c.lineTo(-26, 128); c.moveTo(26, -52); c.lineTo(26, 128); c.stroke();
+        // Pocket with red cross badge
+        c.fillStyle = "#e2e8f0";
+        c.fillRect(34, 8, 28, 30);
+        // Stethoscope around neck
+        c.strokeStyle = "#1e293b";
+        c.lineWidth = 7;
+        c.beginPath();
+        c.moveTo(-36, -50); c.quadraticCurveTo(-40, 26, -18, 42);
+        c.moveTo(36, -50); c.quadraticCurveTo(40, 22, 22, 36);
+        c.stroke();
+        c.fillStyle = "#94a3b8";
+        c.strokeStyle = "#0f172a";
+        c.lineWidth = 3;
+        c.beginPath(); c.arc(-18, 46, 13, 0, Math.PI * 2); c.fill(); c.stroke();
+      } else if (outfit === "sport_jacket") {
+        // Athletic red racing stripes + central zipper
+        c.fillStyle = accCol;
+        c.fillRect(-74, -42, 22, 166);
+        c.fillRect(52, -42, 22, 166);
+        c.strokeStyle = "#f8fafc";
+        c.lineWidth = 4;
+        c.beginPath(); c.moveTo(0, -52); c.lineTo(0, 128); c.stroke();
+      } else if (outfit === "blazer") {
+        // Female news anchor navy blazer + crisp white V blouse + gold pin
+        c.fillStyle = accCol;
+        c.beginPath();
+        c.moveTo(-32, -52); c.lineTo(32, -52); c.lineTo(0, 34);
+        c.closePath(); c.fill();
+        c.fillStyle = "#facc15";
+        c.beginPath(); c.arc(34, -8, 7, 0, Math.PI * 2); c.fill();
+      } else if (outfit === "sweater_scarf") {
+        // Cozy knit horizontal pattern + cream scarf wrapped around neck
+        c.strokeStyle = "rgba(255,255,255,0.28)";
+        c.lineWidth = 4;
+        for (let sy = 8; sy <= 98; sy += 24) {
+          c.beginPath(); c.moveTo(-70, sy); c.lineTo(70, sy); c.stroke();
+        }
+        c.fillStyle = accCol;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 4;
+        roundRectPath(c, -62, -60, 124, 34, 16); c.fill(); c.stroke();
+        roundRectPath(c, 12, -32, 34, 82, 10); c.fill(); c.stroke();
+      } else if (outfit === "trench_coat") {
+        // Detective trench coat + belt + purple inner scarf + double buttons
+        c.fillStyle = accCol;
+        c.beginPath(); c.moveTo(-22, -52); c.lineTo(22, -52); c.lineTo(0, 14); c.closePath(); c.fill();
+        c.fillStyle = "#1e1b2e";
+        c.fillRect(-74, 48, 148, 18);
+        c.fillStyle = "#eab308";
+        c.fillRect(-14, 45, 28, 24);
+        c.fillStyle = "#94a3b8";
+        for (const by of [2, 26, 86]) {
+          c.beginPath(); c.arc(-20, by, 5, 0, Math.PI * 2); c.arc(20, by, 5, 0, Math.PI * 2); c.fill();
+        }
+      } else if (outfit === "tank") {
+        // Vertical accent stripe (Namfon style - Image 4)
+        c.fillStyle = accCol;
+        c.fillRect(-52, -52, 16, 180);
+      }
+
+      // --- HEAD ---
+      c.save();
+      const headTilt = Math.sin(t * 2.1) * 0.04 + mouthAmt * 0.05;
+      c.translate(0, -142);
+      c.rotate(headTilt);
+
+      // Back Hair (behind face)
+      if (hairStyle === "long") {
+        c.fillStyle = hair;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 5;
+        roundRectPath(c, -96, -78, 192, 236, 62);
+        c.fill(); c.stroke();
+      } else if (hairStyle === "wavy_long") {
+        c.fillStyle = hair;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 5;
+        c.beginPath();
+        c.moveTo(-98, -72);
+        c.quadraticCurveTo(-116, 20, -96, 100);
+        c.quadraticCurveTo(-114, 152, -78, 182);
+        c.lineTo(78, 182);
+        c.quadraticCurveTo(114, 152, 96, 100);
+        c.quadraticCurveTo(116, 20, 98, -72);
+        c.closePath();
+        c.fill(); c.stroke();
+      } else if (hairStyle === "bob_clip") {
+        c.fillStyle = hair;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 5;
+        roundRectPath(c, -96, -80, 192, 172, 66);
+        c.fill(); c.stroke();
+      } else if (hairStyle === "ponytail") {
+        // Bouncing high ponytail behind head
+        c.save();
+        c.translate(-64, -76);
+        c.rotate(-0.35 + Math.sin(t * 5) * 0.10);
+        c.fillStyle = hair;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 5;
+        c.beginPath();
+        c.ellipse(-28, 52, 34, 78, 0.35, 0, Math.PI * 2);
+        c.fill(); c.stroke();
+        // Hair tie scrunchy
+        c.fillStyle = accCol;
+        c.beginPath(); c.arc(0, 0, 16, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.restore();
+      } else if (hairStyle === "bun") {
+        c.fillStyle = hair;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 5;
+        c.beginPath();
+        c.arc(0, -96, 42, 0, Math.PI * 2);
+        c.fill(); c.stroke();
+      }
+
+      // Neck
+      c.fillStyle = skin;
+      c.strokeStyle = lineCol;
+      c.lineWidth = 5;
+      roundRectPath(c, -20, 62, 40, 38, 10);
+      c.fill(); c.stroke();
+
+      // Ears + Optional Pearl Earrings
+      c.beginPath(); c.arc(-84, 4, 20, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.beginPath(); c.arc(84, 4, 20, 0, Math.PI * 2); c.fill(); c.stroke();
+      if (app.earrings) {
+        c.fillStyle = "#fef9c3";
+        c.beginPath(); c.arc(-84, 24, 7, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.beginPath(); c.arc(84, 24, 7, 0, Math.PI * 2); c.fill(); c.stroke();
+      }
+
+      // Face Oval
+      c.fillStyle = skin;
+      c.beginPath();
+      c.ellipse(0, 0, 84, 88, 0, 0, Math.PI * 2);
+      c.fill(); c.stroke();
+
+      // Cheeks Blush (Grandma / Cute look)
+      if (app.blush) {
+        c.fillStyle = "rgba(232, 128, 122, 0.36)";
+        c.beginPath(); c.ellipse(-48, 22, 20, 12, 0, 0, Math.PI * 2); c.fill();
+        c.beginPath(); c.ellipse(48, 22, 20, 12, 0, 0, Math.PI * 2); c.fill();
+      }
+
+      // Gentle Forehead Age Lines (Grandma)
+      if (app.age_lines) {
+        c.strokeStyle = "rgba(125, 88, 70, 0.45)";
+        c.lineWidth = 2.5;
+        c.beginPath();
+        c.arc(0, -14, 34, Math.PI * 1.25, Math.PI * 1.75);
+        c.stroke();
+      }
+
+      // Eyes (Blinking every 3.2s)
+      const blinkCycle = t % 3.2;
+      const isBlinking = blinkCycle > 3.06 || action === "knocked_down";
+      const eyeY = -4;
+      const eyeLX = -26;
+      const eyeRX = 34;
+
+      if (isBlinking) {
+        c.strokeStyle = lineCol;
+        c.lineWidth = 5;
+        c.beginPath();
+        c.moveTo(eyeLX - 14, eyeY); c.lineTo(eyeLX + 14, eyeY);
+        c.moveTo(eyeRX - 14, eyeY); c.lineTo(eyeRX + 14, eyeY);
+        c.stroke();
+      } else {
+        // Eye whites + pupils
+        c.fillStyle = "#ffffff";
+        c.strokeStyle = lineCol;
+        c.lineWidth = 4;
+        const eyeH = expr === "shocked" ? 20 : 15;
+        c.beginPath(); c.ellipse(eyeLX, eyeY, 15, eyeH, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.beginPath(); c.ellipse(eyeRX, eyeY, 15, eyeH, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+
+        c.fillStyle = "#1c1917";
+        const lookX = 3;
+        c.beginPath(); c.arc(eyeLX + lookX, eyeY, 7, 0, Math.PI * 2); c.fill();
+        c.beginPath(); c.arc(eyeRX + lookX, eyeY, 7, 0, Math.PI * 2); c.fill();
+        // Eye sparkles
+        c.fillStyle = "#ffffff";
+        c.beginPath(); c.arc(eyeLX + lookX + 3, eyeY - 3, 2.8, 0, Math.PI * 2); c.fill();
+        c.beginPath(); c.arc(eyeRX + lookX + 3, eyeY - 3, 2.8, 0, Math.PI * 2); c.fill();
+      }
+
+      // Eyebrows based on expression
+      c.strokeStyle = hair;
+      c.lineWidth = 6;
+      c.beginPath();
+      if (expr === "angry") {
+        c.moveTo(eyeLX - 16, eyeY - 26); c.lineTo(eyeLX + 14, eyeY - 18);
+        c.moveTo(eyeRX - 14, eyeY - 18); c.lineTo(eyeRX + 16, eyeY - 26);
+      } else if (expr === "worried" || expr === "sad") {
+        c.moveTo(eyeLX - 16, eyeY - 18); c.lineTo(eyeLX + 14, eyeY - 26);
+        c.moveTo(eyeRX - 14, eyeY - 26); c.lineTo(eyeRX + 16, eyeY - 18);
+      } else if (expr === "shocked") {
+        c.moveTo(eyeLX - 16, eyeY - 32); c.lineTo(eyeLX + 14, eyeY - 32);
+        c.moveTo(eyeRX - 14, eyeY - 32); c.lineTo(eyeRX + 16, eyeY - 32);
+      } else {
+        c.moveTo(eyeLX - 15, eyeY - 24); c.lineTo(eyeLX + 13, eyeY - 25);
+        c.moveTo(eyeRX - 13, eyeY - 25); c.lineTo(eyeRX + 15, eyeY - 24);
+      }
+      c.stroke();
+
+      // Optional Glasses (rect or round)
+      if (app.glasses) {
+        c.strokeStyle = "#1e293b";
+        c.lineWidth = 4.5;
+        c.fillStyle = "rgba(255,255,255,0.20)";
+        if (app.glasses_style === "round") {
+          c.beginPath(); c.arc(eyeLX, eyeY, 21, 0, Math.PI * 2); c.fill(); c.stroke();
+          c.beginPath(); c.arc(eyeRX, eyeY, 21, 0, Math.PI * 2); c.fill(); c.stroke();
+          c.beginPath(); c.moveTo(eyeLX + 21, eyeY); c.lineTo(eyeRX - 21, eyeY); c.stroke();
+        } else {
+          roundRectPath(c, eyeLX - 22, eyeY - 18, 44, 34, 8); c.fill(); c.stroke();
+          roundRectPath(c, eyeRX - 22, eyeY - 18, 44, 34, 8); c.fill(); c.stroke();
+          c.beginPath(); c.moveTo(eyeLX + 22, eyeY - 2); c.lineTo(eyeRX - 22, eyeY - 2); c.stroke();
+        }
+      }
+
+      // Nose
+      c.strokeStyle = "#b58465";
+      c.lineWidth = 3.5;
+      c.beginPath();
+      c.moveTo(4, 6); c.lineTo(10, 18); c.lineTo(2, 22);
+      c.stroke();
+
+      // Optional Mustache (Uncle Somchai)
+      if (app.mustache) {
+        c.fillStyle = hair;
+        c.strokeStyle = lineCol;
+        c.lineWidth = 3.5;
+        c.beginPath();
+        c.moveTo(4, 26);
+        c.quadraticCurveTo(-24, 20, -34, 36);
+        c.quadraticCurveTo(-12, 42, 4, 34);
+        c.quadraticCurveTo(20, 42, 42, 36);
+        c.quadraticCurveTo(32, 20, 4, 26);
+        c.closePath();
+        c.fill(); c.stroke();
+      }
+
+      // Lip-Synced Mouth!
+      const mouthY = 42;
+      c.strokeStyle = lineCol;
+      c.lineWidth = 4.5;
+      if (mouthAmt > 0.10) {
+        const openH = 7 + mouthAmt * 22;
+        const openW = 16 + mouthAmt * 10;
+        c.fillStyle = "#7a232b";
+        c.beginPath();
+        c.ellipse(4, mouthY, openW, openH, 0, 0, Math.PI * 2);
+        c.fill(); c.stroke();
+        // Tongue accent
+        c.fillStyle = "#d9666f";
+        c.beginPath();
+        c.ellipse(4, mouthY + openH * 0.42, openW * 0.6, openH * 0.35, 0, 0, Math.PI * 2);
+        c.fill();
+      } else if (expr === "happy" || expr === "smug") {
+        c.beginPath();
+        c.arc(4, mouthY - 8, 18, 0.15 * Math.PI, 0.85 * Math.PI);
+        c.stroke();
+      } else if (expr === "worried" || expr === "angry" || expr === "sad") {
+        c.beginPath();
+        c.arc(4, mouthY + 14, 16, 1.15 * Math.PI, 1.85 * Math.PI);
+        c.stroke();
+      } else if (expr === "shocked") {
+        c.fillStyle = "#7a232b";
+        c.beginPath(); c.ellipse(4, mouthY, 12, 16, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+      } else {
+        c.beginPath();
+        c.moveTo(-12, mouthY); c.quadraticCurveTo(4, mouthY + 6, 20, mouthY - 1);
+        c.stroke();
+      }
+
+      // Front Hair Styles
+      c.fillStyle = hair;
+      c.strokeStyle = lineCol;
+      c.lineWidth = 5;
+      if (hairStyle === "spiky") {
+        // Matches Image 3 ("นนท์")
+        c.beginPath();
+        c.moveTo(-88, -6);
+        c.quadraticCurveTo(-96, -86, -24, -92);
+        c.lineTo(-4, -124);
+        c.lineTo(14, -94);
+        c.lineTo(38, -126);
+        c.lineTo(48, -90);
+        c.lineTo(74, -110);
+        c.quadraticCurveTo(96, -64, 86, -12);
+        c.quadraticCurveTo(56, -46, 12, -48);
+        c.quadraticCurveTo(-48, -50, -88, -6);
+        c.closePath();
+        c.fill(); c.stroke();
+      } else if (hairStyle === "bun") {
+        // Matches Image 2 ("ยายศรี")
+        c.beginPath();
+        c.moveTo(-88, 10);
+        c.quadraticCurveTo(-98, -92, 0, -96);
+        c.quadraticCurveTo(98, -92, 88, 10);
+        c.quadraticCurveTo(54, -46, 4, -52);
+        c.quadraticCurveTo(-50, -48, -88, 10);
+        c.closePath();
+        c.fill(); c.stroke();
+        // Silver hair streaks
+        c.strokeStyle = "#b5aea8";
+        c.lineWidth = 4;
+        c.beginPath();
+        c.moveTo(-48, -64); c.quadraticCurveTo(-18, -74, 18, -68);
+        c.stroke();
+      } else if (hairStyle === "long") {
+        // Matches Image 4 ("น้ำฝน")
+        c.beginPath();
+        c.moveTo(-88, 20);
+        c.quadraticCurveTo(-94, -94, 0, -96);
+        c.quadraticCurveTo(94, -94, 88, 20);
+        c.quadraticCurveTo(60, -44, 18, -56);
+        c.quadraticCurveTo(-44, -42, -88, 20);
+        c.closePath();
+        c.fill(); c.stroke();
+      } else if (hairStyle === "cap_back") {
+        // Sporty backwards baseball cap (Ken)
+        c.beginPath();
+        c.moveTo(-84, -4); c.quadraticCurveTo(-86, -54, -46, -56); c.lineTo(48, -56); c.quadraticCurveTo(86, -54, 84, -4);
+        c.quadraticCurveTo(50, -38, 0, -40); c.quadraticCurveTo(-50, -38, -84, -4);
+        c.closePath(); c.fill(); c.stroke();
+        // Red Cap Dome + Backwards Brim
+        c.fillStyle = app.cap_color || "#dc2626";
+        c.beginPath();
+        c.arc(0, -42, 86, Math.PI, 0);
+        c.closePath(); c.fill(); c.stroke();
+        roundRectPath(c, -124, -54, 62, 18, 8); c.fill(); c.stroke();
+        c.fillStyle = "#f8fafc";
+        c.fillRect(-16, -78, 32, 16);
+      } else if (hairStyle === "elder_part") {
+        // Silver-grey side hair with dignified high forehead (Uncle Somchai)
+        c.beginPath();
+        c.moveTo(-88, 6);
+        c.quadraticCurveTo(-96, -84, -22, -92);
+        c.quadraticCurveTo(8, -74, 24, -90);
+        c.quadraticCurveTo(94, -82, 88, 6);
+        c.quadraticCurveTo(64, -46, 22, -56);
+        c.quadraticCurveTo(-24, -54, -62, -46);
+        c.closePath(); c.fill(); c.stroke();
+      } else if (hairStyle === "side_part") {
+        // Clean swept doctor haircut (Dr. Win)
+        c.beginPath();
+        c.moveTo(-88, -2);
+        c.quadraticCurveTo(-94, -98, 4, -98);
+        c.quadraticCurveTo(92, -94, 88, -6);
+        c.quadraticCurveTo(56, -56, -6, -42);
+        c.quadraticCurveTo(-48, -66, -88, -2);
+        c.closePath(); c.fill(); c.stroke();
+      } else if (hairStyle === "bob_clip") {
+        // Sleek bob bangs + golden hairpin (Pim)
+        c.beginPath();
+        c.moveTo(-88, 16);
+        c.quadraticCurveTo(-94, -94, 0, -96);
+        c.quadraticCurveTo(94, -94, 88, 16);
+        c.quadraticCurveTo(54, -48, 10, -46);
+        c.quadraticCurveTo(-46, -48, -88, 16);
+        c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = "#facc15";
+        roundRectPath(c, 36, -52, 30, 10, 4); c.fill(); c.stroke();
+      } else if (hairStyle === "ponytail") {
+        // Cute front bangs (Mint)
+        c.beginPath();
+        c.moveTo(-88, 4);
+        c.quadraticCurveTo(-92, -94, 0, -96);
+        c.quadraticCurveTo(92, -94, 88, 4);
+        c.lineTo(52, -38); c.lineTo(28, -26); c.lineTo(6, -42); c.lineTo(-22, -26); c.lineTo(-52, -40);
+        c.closePath(); c.fill(); c.stroke();
+      } else if (hairStyle === "wavy_long") {
+        // Sweeping dark-violet mystery bangs (Fah)
+        c.beginPath();
+        c.moveTo(-90, 26);
+        c.quadraticCurveTo(-96, -96, 0, -98);
+        c.quadraticCurveTo(96, -96, 90, 26);
+        c.quadraticCurveTo(54, -36, 18, -56);
+        c.quadraticCurveTo(-24, -22, -90, 26);
+        c.closePath(); c.fill(); c.stroke();
+      } else {
+        // Neat modern haircut
+        c.beginPath();
+        c.moveTo(-86, -4);
+        c.quadraticCurveTo(-92, -92, 0, -96);
+        c.quadraticCurveTo(92, -92, 86, -8);
+        c.quadraticCurveTo(42, -52, -14, -46);
+        c.quadraticCurveTo(-56, -40, -86, -4);
+        c.closePath();
+        c.fill(); c.stroke();
+      }
+      c.restore(); // end head
+
+      // --- FRONT ARM (Action Driven!) ---
+      c.save();
+      c.translate(60, -34);
+      let frontArmAng = -0.18 - armSwing;
+      if (action === "hold_phone") {
+        frontArmAng = -1.15 + Math.sin(t * 2.5) * 0.05;
+      } else if (action === "point_board") {
+        frontArmAng = -1.35 + Math.sin(t * 4) * 0.08;
+      } else if (action === "talk") {
+        frontArmAng = -0.35 - mouthAmt * 0.45 + Math.sin(t * 4.5) * 0.1;
+      } else if (action === "shocked") {
+        frontArmAng = -2.35 + Math.sin(t * 14) * 0.12;
+      } else if (action === "knocked_down") {
+        frontArmAng = -2.8;
+      }
+      c.rotate(frontArmAng);
+      c.fillStyle = topCol;
+      c.strokeStyle = lineCol;
+      c.lineWidth = 5;
+      roundRectPath(c, -20, 0, 40, 118, 18);
+      c.fill(); c.stroke();
+      c.fillStyle = skin;
+      c.beginPath(); c.arc(0, 128, 20, 0, Math.PI * 2); c.fill(); c.stroke();
+
+      // Smartphone prop when holding phone (Image 2!)
+      if (action === "hold_phone") {
+        c.save();
+        c.translate(10, 116);
+        c.rotate(1.1);
+        c.fillStyle = "#1e293b";
+        c.strokeStyle = "#0f172a";
+        c.lineWidth = 4;
+        roundRectPath(c, -22, -40, 44, 72, 8);
+        c.fill(); c.stroke();
+        c.fillStyle = "#38bdf8";
+        c.fillRect(-16, -32, 32, 54);
+        c.restore();
+      }
+      c.restore(); // end front arm
+
+      c.restore(); // end torso
+      c.restore(); // end root
+    }
+
+    function drawPngCharacterToOffscreen(c, img, actor, t, audioLevel) {
+      c.clearRect(0, 0, 560, 820);
+      const action = actor.action || "talk";
+      const bobY = action === "walk" ? Math.abs(Math.sin(t * 7)) * -18 : Math.sin(t * 2.5) * 6;
+      const tilt = action === "walk"
+        ? Math.sin(t * 7) * 0.07
+        : (audioLevel * 0.05 * Math.sin(t * 12));
+      const scalePulse = 1 + audioLevel * 0.025;
+
+      const maxW = 460;
+      const maxH = 700;
+      const sc = Math.min(maxW / img.width, maxH / img.height) * scalePulse;
+      const dw = img.width * sc;
+      const dh = img.height * sc;
+
+      c.save();
+      c.translate(280, 440 + bobY);
+      if (action === "knocked_down") {
+        c.translate(0, 180);
+        c.rotate(-Math.PI / 2);
+      } else {
+        c.rotate(tilt);
+      }
+      c.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+      c.restore();
+    }
+
+    function renderActorWithStickerOutline(mainCtx, actor, W, H, t, audioLevel) {
+      const pngKey = `char_png_${actor.id}`;
+      const pngImg = actor.render_type === "png" ? loadedImages[pngKey] : null;
+
+      if (pngImg) {
+        drawPngCharacterToOffscreen(charCtx, pngImg, actor, t, audioLevel);
+      } else {
+        drawVectorCharacterToOffscreen(charCtx, actor, t, audioLevel);
+      }
+
+      // Build crisp paper-cutout WHITE STICKER BORDER on stickerCanvas
+      stickerCtx.clearRect(0, 0, 560, 820);
+      if (actor.sticker_outline !== false) {
+        const outlinePx = 9;
+        // First draw tinted silhouette
+        stickerCtx.save();
+        stickerCtx.fillStyle = "#f9f6f0";
+        stickerCtx.drawImage(charCanvas, 0, 0);
+        stickerCtx.globalCompositeOperation = "source-in";
+        stickerCtx.fillRect(0, 0, 560, 820);
+        stickerCtx.restore();
+
+        // Stamp 16 radial copies of white silhouette onto reused offscreen buffer
+        silCopyCtx.clearRect(0, 0, 560, 820);
+        silCopyCtx.drawImage(stickerCanvas, 0, 0);
+
+        stickerCtx.clearRect(0, 0, 560, 820);
+        const steps = 16;
+        for (let i = 0; i < steps; i++) {
+          const ang = (i / steps) * Math.PI * 2;
+          stickerCtx.drawImage(silCopyCanvas, Math.cos(ang) * outlinePx, Math.sin(ang) * outlinePx);
+        }
+      }
+      stickerCtx.drawImage(charCanvas, 0, 0);
+
+      // Position & Scale actor on stage using cinematic shot_type framing!
+      const isPortrait = H > W;
+      const shotType = actor.shot_type || state.shot_type || "medium";
+      if (shotType === "none") return;
+
+      const heightScale = (actor.appearance && actor.appearance.height_scale) || 1.0;
+      let shotMultiplier = 1.38;
+      let defaultY = isPortrait ? 0.68 : 0.75;
+      if (shotType === "closeup") {
+        shotMultiplier = 1.72;
+        defaultY = isPortrait ? 0.76 : 0.88;
+      } else if (shotType === "wide") {
+        shotMultiplier = 0.96;
+        defaultY = isPortrait ? 0.64 : 0.62;
+      }
+
+      const baseScale = (isPortrait ? (H * 0.48) : (H * 0.68)) / 820 * heightScale * shotMultiplier * (actor.scale || 1.0);
+
+      let ax = (typeof actor.x === "number" ? actor.x : (isPortrait ? 0.50 : 0.27)) * W;
+      let ay = (typeof actor.y === "number" ? actor.y : defaultY) * H;
+
+      // Subtle walking travel across scenic backdrop
+      if (actor.action === "walk") {
+        const dur = Math.max(1, Number(state.duration) || 10);
+        const p = Math.min(1, t / dur);
+        ax += (p - 0.5) * W * 0.08;
+      }
+
+      mainCtx.save();
+      mainCtx.translate(ax, ay);
+      if (actor.facing === "left") {
+        mainCtx.scale(-1, 1);
+      }
+      mainCtx.shadowColor = "rgba(0, 0, 0, 0.35)";
+      mainCtx.shadowBlur = 18;
+      mainCtx.shadowOffsetY = 10;
+      mainCtx.drawImage(
+        stickerCanvas,
+        -280 * baseScale,
+        -410 * baseScale,
+        560 * baseScale,
+        820 * baseScale
+      );
+      mainCtx.restore();
+    }
+
+    // =========================================================================
+    // EFFECTS & FLOATING INFO CARD
+    // =========================================================================
+
+    function drawRainEffect(c, W, H, t) {
+      c.save();
+      c.strokeStyle = "rgba(220, 232, 255, 0.45)";
+      c.lineWidth = 2.5;
+      c.lineCap = "round";
+      const drops = 95;
+      for (let i = 0; i < drops; i++) {
+        const seedX = (i * 197.3) % W;
+        const speed = 900 + (i % 5) * 180;
+        const y = ((i * 83 + t * speed) % (H + 140)) - 70;
+        const x = (seedX - y * 0.24 + W * 2) % W;
+        const len = 34 + (i % 4) * 14;
+        c.beginPath();
+        c.moveTo(x, y);
+        c.lineTo(x - len * 0.24, y + len);
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    function drawDustPuffEffect(c, W, H, t) {
+      // Soft expanding comic dust cloud (matches Image 4 knocked-down puff!)
+      const knocked = state.actors.find((a) => a.action === "knocked_down");
+      const px = knocked ? knocked.x * W : W * 0.58;
+      const py = knocked ? knocked.y * H + H * 0.14 : H * 0.75;
+      c.save();
+      const pulse = 1 + Math.sin(t * 2.2) * 0.08;
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + t * 0.3;
+        const ox = Math.cos(ang) * 32 * pulse;
+        const oy = Math.sin(ang) * 18 * pulse;
+        c.fillStyle = "rgba(218, 210, 192, 0.45)";
+        c.beginPath();
+        c.arc(px + ox, py + oy, 48 * pulse, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
+    }
+
+    function drawFloatingInfoCard(c, W, H, t) {
+      const card = state.info_card;
+      if (!card || (!card.title && (!card.bullets || card.bullets.length === 0))) return;
+      // Story studio & classroom board already display info_card on their built-in boards!
+      if (state.scene.template === "story_studio" || state.scene.template === "classroom_board") return;
+
+      const isPortrait = H > W;
+      const anim = easeOutBack((t - 0.35) / 0.55);
+      if (anim <= 0.02) return;
+
+      const cw = isPortrait ? W * 0.84 : W * 0.35;
+      const bFont = Math.max(20, Math.round(cw * 0.040));
+      const bullets = (card.bullets || []).slice(0, 3);
+      c.font = `600 ${bFont}px "Leelawadee UI", sans-serif`;
+      const wrappedBullets = bullets.map((b) => wrapTextLines(c, "- " + b, cw - 48).slice(0, 2));
+      const totalLines = wrappedBullets.reduce((acc, arr) => acc + arr.length, 0);
+
+      const ch = isPortrait
+        ? Math.min(H * 0.22, 84 + totalLines * (bFont * 1.32) + wrappedBullets.length * 6 + 18)
+        : Math.min(H * 0.30, 82 + totalLines * (bFont * 1.32) + wrappedBullets.length * 6 + 18);
+
+      // Smart opposite-side placement: if lead actor stands on the right half, put card on top-left so it never overlaps hair/head
+      const leadActor = (state.actors && state.actors.length > 0) ? state.actors[0] : null;
+      const placeLeft = !isPortrait && leadActor && (Number(leadActor.x) > 0.50);
+      const cx = isPortrait ? W * 0.08 : (placeLeft ? W * 0.045 : W * 0.605);
+      const cy = isPortrait ? H * 0.06 : H * 0.065;
+
+      c.save();
+      c.translate(cx + cw / 2, cy + ch / 2);
+      c.scale(anim, anim);
+      c.translate(-(cx + cw / 2), -(cy + ch / 2));
+
+      // Paper-cutout Card with crisp white border
+      c.shadowColor = "rgba(0,0,0,0.45)";
+      c.shadowBlur = 22;
+      c.fillStyle = "rgba(15, 23, 42, 0.88)";
+      roundRectPath(c, cx, cy, cw, ch, 18);
+      c.fill();
+      c.shadowBlur = 0;
+      c.strokeStyle = "#f8fafc";
+      c.lineWidth = 4.5;
+      c.stroke();
+
+      // Badge / Title
+      c.fillStyle = "#f59e0b";
+      c.font = `bold ${Math.round(cw * 0.050)}px "Leelawadee UI", sans-serif`;
+      c.textAlign = "left";
+      c.fillText(card.title || "ข้อมูลสำคัญ", cx + 24, cy + 44);
+
+      c.font = `600 ${bFont}px "Leelawadee UI", sans-serif`;
+      c.fillStyle = "#f1f5f9";
+      let by = cy + 82;
+      for (const lines of wrappedBullets) {
+        for (const ln of lines) {
+          c.fillText(ln, cx + 24, by);
+          by += bFont * 1.32;
+        }
+        by += 6;
+      }
+      c.restore();
+    }
+
+    // =========================================================================
+    // MAIN FRAME RENDER LOOP
+    // =========================================================================
+
+    function renderFrame(timeSec, audioLevel) {
+      const W = state.width;
+      const H = state.height;
+      const t = Math.max(0, Number(timeSec) || 0);
+      const dur = Math.max(1, Number(state.duration) || 10);
+      const prog = Math.min(1, t / dur);
+      const amp = Math.max(0, Math.min(1, Number(audioLevel) || 0));
+
+      ctx.save();
+      ctx.clearRect(0, 0, W, H);
+
+      // Camera Transform
+      const cam = state.camera || "slow_zoom_in";
+      let camScale = 1.0;
+      let camX = 0;
+      let camY = 0;
+      if (cam === "slow_zoom_in") {
+        camScale = 1.0 + prog * 0.07;
+      } else if (cam === "slow_zoom_out") {
+        camScale = 1.08 - prog * 0.07;
+      } else if (cam === "pan_left") {
+        camScale = 1.06;
+        camX = (0.5 - prog) * W * 0.04;
+      } else if (cam === "pan_right") {
+        camScale = 1.06;
+        camX = (prog - 0.5) * W * 0.04;
+      } else if (cam === "shake") {
+        camScale = 1.04;
+        camX = Math.sin(t * 28) * 7;
+        camY = Math.cos(t * 24) * 5;
+      }
+
+      ctx.translate(W / 2 + camX, H / 2 + camY);
+      ctx.scale(camScale, camScale);
+      ctx.translate(-W / 2, -H / 2);
+
+      const isWalking = (state.actors || []).some((a) => a.action === "walk");
+      const tpl = state.scene.template || "story_studio";
+      const bgImg = loadedImages["bg_img"];
+
+      // 1. Background Layer (Classic 2D Cutout Vector Scenes, Editable Vector Blueprints, or Uploaded PNG)
+      if (bgImg && state.scene.render_type === "png") {
+        const sc = Math.max(W / bgImg.width, H / bgImg.height) * 1.06;
+        const dw = bgImg.width * sc;
+        const dh = bgImg.height * sc;
+        const parallaxX = isWalking ? (0.5 - prog) * (dw - W) * 0.65 : 0;
+        ctx.drawImage(bgImg, (W - dw) / 2 + parallaxX, (H - dh) / 2, dw, dh);
+      } else if (tpl === "night_shophouse") {
+        drawNightShophouse(ctx, W, H, t, isWalking);
+      } else if (tpl === "thai_kitchen") {
+        drawThaiKitchen(ctx, W, H, t);
+      } else if (tpl === "stormy_sea") {
+        drawStormySea(ctx, W, H, t);
+      } else if (tpl === "arena_stage") {
+        drawArenaStage(ctx, W, H, t);
+      } else if (tpl === "story_studio") {
+        drawStoryStudio(ctx, W, H, t);
+      } else if (window.CutoutScenePack && window.CutoutScenePack.draw(tpl, ctx, W, H, t, state)) {
+        // Portrait Card or Editable 2D Vector Blueprint
+      } else {
+        drawStoryStudio(ctx, W, H, t);
+      }
+
+      // 2. Actors Layer (Cutout Characters with White Sticker Border & Live Lip-Sync)
+      const actors = state.actors || [];
+      for (const actor of actors) {
+        renderActorWithStickerOutline(ctx, actor, W, H, t, amp);
+      }
+
+      // 2.5 Classic Scene Foreground Elements (Street Lamp Pole / Studio Desk over Actor)
+      if (tpl === "night_shophouse") {
+        drawNightShophouseForeground(ctx, W, H, t, isWalking);
+      } else if (tpl === "story_studio") {
+        drawStoryStudioDeskForeground(ctx, W, H, t);
+      }
+
+      // 3. Atmospheric Effects Layer (Rain, Fog, Fireflies, Stars, Snow, Steam, Spotlight)
+      const effects = new Set(state.effects || state.scene.default_effects || []);
+      if (effects.has("rain")) {
+        drawRainEffect(ctx, W, H, t);
+      }
+      if (effects.has("dust_puff") || actors.some((a) => a.action === "knocked_down")) {
+        drawDustPuffEffect(ctx, W, H, t);
+      }
+      if (window.CutoutScenePack && window.CutoutScenePack.drawOverlayEffects) {
+        window.CutoutScenePack.drawOverlayEffects(ctx, W, H, t, effects);
+      }
+
+      ctx.restore(); // End Camera Transform
+
+      // 5. Screen-space Overlays (HUD, Floating Info Card, Vignette, Paper Grain)
+      if (tpl === "arena_stage" || state.hud) {
+        drawArenaHud(ctx, W, H, t);
+      }
+      drawFloatingInfoCard(ctx, W, H, t);
+
+      // Subtle cinematic vignette
+      const vig = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.38, W / 2, H / 2, Math.max(W, H) * 0.72);
+      vig.addColorStop(0, "rgba(0,0,0,0)");
+      vig.addColorStop(1, "rgba(0,0,0,0.30)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
+
+      // Paper grain texture overlay
+      if (grainPattern) {
+        ctx.save();
+        ctx.globalAlpha = 0.25;
+        ctx.fillStyle = grainPattern;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+    }
+
+    async function initScene(payload) {
+      state = Object.assign({}, state, payload || {});
+      canvas.width = state.width || 1920;
+      canvas.height = state.height || 1080;
+
+      const promises = [];
+      if (state.bg_image_src) {
+        promises.push(loadImage("bg_img", state.bg_image_src));
+      }
+      if (state.prop_image_src) {
+        promises.push(loadImage("prop_img", state.prop_image_src));
+      }
+      for (const actor of (state.actors || [])) {
+        if (actor.render_type === "png" && actor.png_src) {
+          promises.push(loadImage(`char_png_${actor.id}`, actor.png_src));
+        }
+      }
+      await Promise.all(promises);
+      renderFrame(0, 0);
+      return true;
+    }
+
+    function renderFrameJpeg(timeSec, audioLevel, quality) {
+      renderFrame(timeSec, audioLevel);
+      return canvas.toDataURL("image/jpeg", quality || 0.90);
+    }
+
+    window.initScene = initScene;
+    window.renderFrame = renderFrame;
+    window.renderFrameJpeg = renderFrameJpeg;
+
+    // Live interactive preview when opened with ?preview=1 in Dashboard
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("preview") === "1") {
+      const charId = params.get("char_id");
+      const sceneId = params.get("scene_id");
+      const hideActors = params.get("hide_actors") === "1";
+      const ratio = params.get("ratio") || "16:9";
+      const pw = ratio === "9:16" ? 540 : 960;
+      const ph = ratio === "9:16" ? 960 : 540;
+
+      (async () => {
+        let sceneObj = { id: "story_studio", template: "story_studio", render_type: "vector", palette: {} };
+        let actors = [];
+        try {
+          const [cRes, sRes] = await Promise.all([
+            fetch("/api/cutout/characters"),
+            fetch("/api/cutout/scenes"),
+          ]);
+          const chars = await cRes.json();
+          const scenes = await sRes.json();
+          if (sceneId) {
+            const foundS = scenes.find((s) => s.id === sceneId);
+            if (foundS) sceneObj = foundS;
+          } else if (charId) {
+            sceneObj = { id: "portrait_card", template: "portrait_card", render_type: "vector", palette: {} };
+          } else if (scenes.length > 0) {
+            sceneObj = scenes[0];
+          }
+          if (charId) {
+            const foundC = chars.find((c) => c.id === charId);
+            if (foundC) {
+              actors = [Object.assign({}, foundC, {
+                x: 0.50, y: ratio === "9:16" ? 0.62 : 0.60,
+                shot_type: "wide",
+                action: "talk",
+                expression: "happy",
+                facing: "right",
+                png_src: foundC.png_path ? `/api/cutout/asset?path=${encodeURIComponent(foundC.png_path)}` : null,
+              })];
+            }
+          } else if (chars.length > 0 && !hideActors) {
+            const lead = chars[0];
+            actors = [Object.assign({}, lead, {
+              x: 0.28, y: ratio === "9:16" ? 0.78 : 0.75,
+              shot_type: "medium",
+              action: "talk",
+              expression: "happy",
+              facing: "right",
+              png_src: lead.png_path ? `/api/cutout/asset?path=${encodeURIComponent(lead.png_path)}` : null,
+            })];
+          }
+        } catch (e) {
+          console.error("Preview load error:", e);
+        }
+
+        await initScene({
+          width: pw,
+          height: ph,
+          duration: 12,
+          scene: sceneObj,
+          actors: actors,
+          effects: sceneId ? (sceneObj.default_effects || ["paper_grain"]) : [],
+          camera: sceneId ? "slow_zoom_in" : "static",
+          bg_image_src: sceneObj.bg_png_path ? `/api/cutout/asset?path=${encodeURIComponent(sceneObj.bg_png_path)}` : null,
+          prop_image_src: sceneObj.prop_png_path ? `/api/cutout/asset?path=${encodeURIComponent(sceneObj.prop_png_path)}` : null,
+        });
+
+        const t0 = performance.now();
+        function loop(now) {
+          const sec = (now - t0) / 1000;
+          const fakeVoice = Math.max(0, Math.sin(sec * 9) * 0.5 + Math.sin(sec * 17) * 0.35 + 0.15);
+          renderFrame(sec, fakeVoice);
+          requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+
+        // Support zero-flicker live editing via postMessage from the Dashboard Visual Scene Editor
+        window.addEventListener("message", (ev) => {
+          const msg = ev.data;
+          if (!msg || typeof msg !== "object") return;
+          if (msg.type === "update_scene_preview" && msg.scene) {
+            state.scene = msg.scene;
+            state.effects = msg.scene.default_effects || [];
+            if (msg.hide_actors) {
+              state.actors = [];
+            }
+          }
+        });
+      })();
+    }
+  })();
+  </script>
+</body>
+</html>

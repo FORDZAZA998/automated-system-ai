@@ -1,0 +1,95 @@
+# ==============================================================================
+# Modular AI Video Automation Pipeline Configuration
+# ==============================================================================
+
+# Content Mode: "cutout_story" (Prompt-to-Scene + 2D Cutout Characters), "dark_fable", or "standard_affiliate"
+content_mode: "cutout_story"
+
+# Prompt-to-Scene Illustrated Backdrop Engine
+scene_gen:
+  provider: "auto" # Options: "auto" (cloudflare -> huggingface -> pollinations), "pollinations", "cloudflare", "huggingface", "gemini_imagen"
+  style_preset: "thai_2d_story" # Options: "thai_2d_story", "dark_fantasy", "watercolor_warm", "scifi_cosmic"
+  gemini_image_model: "gemini-nano-banana-2.1"
+
+# Audio & Atmosphere Engine
+audio:
+  multi_speaker: true # Narrator + Character Thai voices via Edge-TTS
+  bgm_enabled: true
+  bgm_file: "assets/audio/bgm/dark_folk_ambient.wav"
+  bgm_volume: 0.12 # Subtle background bed so narration stays crisp
+  sfx_endcard: "assets/audio/sfx/endcard_chime.wav"
+
+# Layer 2: Swappable AI Plugins (Adapter Pattern)
+adapters:
+  llm:
+    provider: "gemini" # Options: "gemini", "mock"
+    model: "gemini-3.5-flash-lite" # Works on Free Tier! Paid options: "gemini-helium", "gemini-4-neon"
+    api_key: "${GEMINI_API_KEY}"
+    temperature: 0.75
+
+  visual:
+    provider: "pollinations" # Used only for Ken Burns / Gemini Omni modes; skipped in cutout_2d mode
+    model: "flux"
+    aspect_ratio: "16:9"
+    api_key: "${GEMINI_API_KEY}"
+
+  voice:
+    provider: "edge_tts" # Options: "edge_tts", "mock"
+    voice: "th-TH-NiwatNeural"
+    rate: "-2%"
+    volume: "+0%"
+
+# Layer 3: Assembly & Video Engine Settings
+video:
+  aspect_ratio: "16:9" # Options: "16:9" (1920x1080 YouTube) or "9:16" (1080x1920 TikTok/Shorts)
+  width: 1920
+  height: 1080
+  fps: 30
+  cutout_fps: 24 # Smooth 2D animation framerate for Cutout2D Playwright renderer
+  target_duration_sec: 40
+  motion_engine: "cutout_2d" # Options: "cutout_2d" (Hybrid 2D Cutout), "ken_burns", "gemini_omni"
+  omni_model: "gemini-omni-1.2-flash"
+  omni_resolution: "720p"
+  chain_last_frame: false
+  smooth_transition: true
+  transition_type: "fade"
+  transition_duration_sec: 0.25
+  max_ai_scene_duration_sec: 15.0
+  real_clip_min_duration_sec: 3.0
+  real_clip_max_duration_sec: 5.0
+
+# Anti-Ban & Compliance Safeguards
+anti_ban:
+  enabled: true
+  speed_jitter: 0.005
+  brightness_jitter: 0.008
+  strip_metadata: true
+  randomize_file_hash: true
+
+# Subtitle (Auto-wrapped for 16:9 & 9:16)
+subtitles:
+  enabled: true
+  font_name: "Leelawadee UI"
+  landscape_font_size: 56
+  portrait_font_size: 46
+  bold: true
+  primary_color: "&H00FFFFFF"
+  outline_color: "&H00000000"
+  outline_width: 5
+  landscape_bottom_margin: 54
+  bottom_margin: 280
+
+# Storage Directories
+paths:
+  input: "input"
+  real_clips: "input/real_clips"
+  temp_assets: "temp_assets"
+  pending: "01_pending"
+  ready: "02_ready"
+  uploaded: "03_uploaded"
+  db_path: "temp_assets/pipeline.db"
+
+# Server Settings
+server:
+  host: "127.0.0.1"
+  port: 8000
