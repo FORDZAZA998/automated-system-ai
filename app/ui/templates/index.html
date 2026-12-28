@@ -1839,11 +1839,23 @@
             ? 'คลิปนี้อนุมัติไปแล้ว ยืนยันลบรายการและไฟล์วิดีโอทิ้งถาวรหรือไม่?'
             : 'ยืนยันลบคลิปนี้และไฟล์ทั้งหมดทิ้งถาวร?';
           if (!confirm(msg)) return;
+          // Release any active <video> stream handle on Windows before deleting the file
+          if (this.selectedJob && this.selectedJob.id === jobId) {
+            this.selectedJob = null;
+          }
           const includeReady = status === 'approved' ? 'true' : 'false';
-          const res = await fetch(`/api/jobs/${jobId}?include_ready=${includeReady}`, { method: 'DELETE' });
-          if (res.ok) {
-            if (this.selectedJob && this.selectedJob.id === jobId) this.selectedJob = null;
-            await this.fetchJobs();
+          try {
+            const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}?include_ready=${includeReady}`, { method: 'DELETE' });
+            if (res.ok) {
+              this.jobs = this.jobs.filter(j => j.id !== jobId);
+              await this.fetchJobs(false);
+            } else {
+              let detail = `HTTP ${res.status}`;
+              try { const err = await res.json(); detail = err.detail || detail; } catch (_) {}
+              alert('ลบคลิปไม่สำเร็จ: ' + detail + ' (หากเพิ่งอัปเดตโค้ด กรุณาปิดแล้วเปิด start.bat ใหม่)');
+            }
+          } catch (e) {
+            alert('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ: ' + e);
           }
         },
 
@@ -1855,12 +1867,20 @@
           const cnt = this.failedOrRejectedCount();
           if (cnt === 0) return;
           if (!confirm(`ยืนยันลบคลิปที่ไม่ผ่าน/ล้มเหลวทั้งหมด ${cnt} รายการ และล้างไฟล์ขยะออกจากเครื่อง?`)) return;
-          const res = await fetch('/api/jobs/cleanup-failed', { method: 'POST' });
-          if (res.ok) {
-            if (this.selectedJob && (this.selectedJob.status === 'failed' || this.selectedJob.status === 'rejected')) {
-              this.selectedJob = null;
+          if (this.selectedJob && (this.selectedJob.status === 'failed' || this.selectedJob.status === 'rejected')) {
+            this.selectedJob = null;
+          }
+          try {
+            const res = await fetch('/api/jobs/cleanup-failed', { method: 'POST' });
+            if (res.ok) {
+              await this.fetchJobs(false);
+            } else {
+              let detail = `HTTP ${res.status}`;
+              try { const err = await res.json(); detail = err.detail || detail; } catch (_) {}
+              alert('ล้างคลิปไม่ผ่านไม่สำเร็จ: ' + detail);
             }
-            await this.fetchJobs();
+          } catch (e) {
+            alert('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ: ' + e);
           }
         },
 

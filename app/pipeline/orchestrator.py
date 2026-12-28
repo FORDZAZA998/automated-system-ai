@@ -316,10 +316,24 @@ def approve_video(job_id: str) -> Dict[str, Any]:
     return {"status": "approved", "file": str(ready_target)}
 
 
+def _safe_unlink(path: Path) -> None:
+    if not path.exists():
+        return
+    import time
+    for _ in range(4):
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            time.sleep(0.15)
+        except Exception as e:
+            logger.warning(f"Could not unlink {path}: {e}")
+            return
+    logger.warning(f"File still locked by OS/browser stream, skipped immediate unlink: {path}")
+
+
 def reject_video(job_id: str) -> Dict[str, Any]:
-    pending_file = settings.path("pending") / f"{job_id}.mp4"
-    if pending_file.exists():
-        pending_file.unlink()
+    _safe_unlink(settings.path("pending") / f"{job_id}.mp4")
 
     temp_dir = settings.path("temp_assets") / job_id
     if temp_dir.exists():
@@ -331,20 +345,18 @@ def reject_video(job_id: str) -> Dict[str, Any]:
 
 def delete_video_job(job_id: str, include_ready: bool = False) -> Dict[str, Any]:
     """Permanently delete a job record from SQLite and remove its pending/temp video files."""
-    pending_file = settings.path("pending") / f"{job_id}.mp4"
-    if pending_file.exists():
-        pending_file.unlink()
+    # Delete DB row first so UI list updates reliably even if browser still holds a streaming file handle
+    delete_job(job_id)
+
+    _safe_unlink(settings.path("pending") / f"{job_id}.mp4")
 
     if include_ready:
-        ready_file = settings.path("ready") / f"{job_id}.mp4"
-        if ready_file.exists():
-            ready_file.unlink()
+        _safe_unlink(settings.path("ready") / f"{job_id}.mp4")
 
     temp_dir = settings.path("temp_assets") / job_id
     if temp_dir.exists():
         shutil.rmtree(temp_dir, ignore_errors=True)
 
-    delete_job(job_id)
     return {"status": "deleted", "job_id": job_id}
 
 

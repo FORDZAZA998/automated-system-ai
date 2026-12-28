@@ -164,6 +164,7 @@ D:\WorkSMC\Automated System AI\
   - เพิ่มเอกสารอ้างอิง `AI_TOOLS_AND_APIS.md` รวบรวมเครื่องมือทำคลิป AI ที่มี API, เครื่องมือออกแบบ 2D (Recraft SVG, Rive, Spine, Live2D, Figma) และ 3D (Tripo3D, Meshy, Rodin, Spline, Blender) สำหรับต่อยอดในอนาคต
   - เตรียมโปรเจกต์ขึ้น GitHub (`FORDZAZA998/automated-system-ai`): เพิ่ม Auto-FFmpeg fallback (`imageio-ffmpeg` + `ffmpeg -i` duration fallback) ใน `composer.py`, อัปเดต `requirements.txt` (เพิ่ม `playwright` และ `imageio-ffmpeg`), สร้าง `install.bat`, `LICENSE` (MIT), ปรับ `.gitignore` กัน Key/ไฟล์ใหญ่ 625 MB, และยกเครื่อง `README.md` พร้อมภาพตัวอย่างใน `docs/`
   - ปรับจูนการวางเฟรมแนวตั้ง **9:16 (`1080x1920`)** ใน `renderer.html` และ `cutout_2d_adapter.py` (จัดตัวละครเดี่ยวและเรือ `ทะเลทอง` ให้อยู่กลางจอ หลบการ์ดข้อมูลด้านบนและซับไตเติลด้านล่าง) และแก้ `subtitle.py` ไม่ให้ตัดคำบรรทัดที่ 4 ทิ้งบนจอแนวตั้ง
+  - แก้การลบคลิปให้ปลอดภัยจากอาการไฟล์ถูกล็อกขณะเล่น `<video>` บน Windows (`_safe_unlink` + ลบแถว SQLite ก่อน + ปลด `selectedJob` ก่อนยิง `DELETE` + แจ้งเตือน Error หากเซิร์ฟเวอร์ยังไม่รีสตาร์ต)
 
 - **2026-12-27:**
   - ถอดฉากเรขาคณิตแบบเดิม 20 ฉากที่ดูซ้ำกันออกทั้งหมด (คงไว้เฉพาะ 10 ตัวละครมาตรฐาน ชาย 5 / หญิง 5 และตัวละครที่ผู้ใช้สร้างเอง)
