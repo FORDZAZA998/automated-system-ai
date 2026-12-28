@@ -86,8 +86,8 @@ def _wrap_thai_subtitle(text: str, max_chars: int = 30) -> str:
     if cur:
         lines.append(cur)
 
-    # Keep max 2-3 compact lines for comfortable reading
-    return r"\N".join(lines[:3])
+    # Never drop trailing text lines — keep every word intact!
+    return r"\N".join(lines)
 
 
 def srt_to_ass(srt_file: Path, ass_file: Path, width: int = 1080, height: int = 1920):
@@ -111,11 +111,11 @@ def srt_to_ass(srt_file: Path, ass_file: Path, width: int = 1080, height: int = 
         margin_v = int(settings.get("subtitles.landscape_bottom_margin", 54) or 54)
         max_chars = 52
     else:
-        font_size = int(settings.get("subtitles.portrait_font_size", 46) or 46)
+        font_size = int(settings.get("subtitles.portrait_font_size", 44) or 44)
         outline_width = int(settings.get("subtitles.outline_width", 4) or 4)
-        margin_lr = 90
-        margin_v = int(settings.get("subtitles.bottom_margin", 280) or 280)
-        max_chars = 26
+        margin_lr = 70
+        margin_v = int(settings.get("subtitles.bottom_margin", 260) or 260)
+        max_chars = 33
 
     # Distinct readable colors in ASS BGR format (&H00BBGGRR):
     # Default/Narrator: crisp white

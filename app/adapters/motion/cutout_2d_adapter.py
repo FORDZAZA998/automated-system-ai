@@ -48,7 +48,9 @@ def _build_render_payload(
     spec = dict(cutout_spec or {})
 
     req_scene_id = spec.get("scene_id")
-    scene_obj = get_cutout_scene(req_scene_id) if req_scene_id else None
+    scene_obj = None
+    if req_scene_id:
+        scene_obj = get_cutout_scene(req_scene_id) or get_cutout_scene(f"scene_{req_scene_id}")
     if spec.get("blueprint"):
         # On-the-fly or customized editable 2D Flat-Vector Blueprint
         scene_obj = {
@@ -113,9 +115,14 @@ def _build_render_payload(
             continue
         merged = dict(char_def)
         actor_shot = sa.get("shot_type") or shot_type
-        default_x = (0.27 if idx == 0 else 0.73) if not is_portrait else (0.50 if len(spec_actors) == 1 else (0.30 if idx == 0 else 0.70))
+        default_x = (0.27 if idx == 0 else 0.73) if not is_portrait else (0.50 if len(spec_actors) == 1 else (0.32 if idx == 0 else 0.68))
 
-        merged["x"] = float(sa.get("x", default_x))
+        raw_x = float(sa.get("x", default_x))
+        if is_portrait:
+            # Keep solo character nicely centered on vertical 9:16 screens; clamp dual actors inside safe margins
+            merged["x"] = 0.50 if len(spec_actors) == 1 else max(0.28, min(0.72, raw_x))
+        else:
+            merged["x"] = raw_x
         if "y" in sa and sa["y"] is not None:
             merged["y"] = float(sa["y"])
         merged["shot_type"] = actor_shot
